@@ -40,7 +40,6 @@ from ..data.db import (
 from ..services.events import extract_events_from_fetch_all
 from ..utils.common import assignment_items, is_assignment_completed, normalize_title_token
 from .payloads import (
-    COUNTDOWN_HOURS,
     DEFAULT_LOOKAHEAD_HOURS,
     build_digest_payload,
     build_empty_digest_payload,
@@ -48,6 +47,7 @@ from .payloads import (
     format_countdown_payload,
     format_grade_payload,
     format_new_homework_payload,
+    load_countdown_hours,
     load_schedule,
     taipei_now,
 )
@@ -333,10 +333,15 @@ def _due_schedule_slot(now: datetime, schedule: list[str]) -> tuple[datetime, st
     return max(candidates, key=lambda item: item[0]) if candidates else None
 
 
-def _load_countdown_windows(user_id: int, now: datetime, tolerance_seconds: int) -> dict[int, list[Any]]:
+def _load_countdown_windows(
+    user_id: int,
+    now: datetime,
+    tolerance_seconds: int,
+    countdown_hours: list[int],
+) -> dict[int, list[Any]]:
     catchup = timedelta(minutes=REMINDER_CATCHUP_MINUTES)
     windows: dict[int, list[Any]] = {}
-    for hours_left in COUNTDOWN_HOURS:
+    for hours_left in countdown_hours:
         window_start = (now + timedelta(hours=hours_left) - catchup).astimezone(timezone.utc)
         window_end = (now + timedelta(hours=hours_left, seconds=tolerance_seconds)).astimezone(timezone.utc)
         windows[hours_left] = list(
@@ -580,11 +585,12 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
             continue
 
         schedule = load_schedule(row)
+        countdown_hours = load_countdown_hours(row)
         due_slot = _due_schedule_slot(now, schedule)
         slot_time, slot_text = due_slot if due_slot else (None, "")
         digest_key = f"{slot_time.date().isoformat()} {slot_text}" if slot_time else ""
         digest_enabled = bool(due_slot) and not _scheduled_digest_succeeded(row["user_id"], digest_key)
-        countdown_windows = _load_countdown_windows(row["user_id"], now, tolerance)
+        countdown_windows = _load_countdown_windows(row["user_id"], now, tolerance, countdown_hours)
         digest_events = list(get_events_due_between(row["user_id"], start_iso, end_iso, limit=8)) if digest_enabled else []
         outstanding_homeworks = (
             _filter_open_homeworks(list(get_active_homework_events(row["user_id"], start_iso, limit=12)), now)
@@ -606,7 +612,7 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
                     details=now.strftime("%Y-%m-%d %H:%M"),
                 )
                 if sync_ok:
-                    countdown_windows = _load_countdown_windows(row["user_id"], now, tolerance)
+                    countdown_windows = _load_countdown_windows(row["user_id"], now, tolerance, countdown_hours)
                     if digest_enabled:
                         digest_events = list(get_events_due_between(row["user_id"], start_iso, end_iso, limit=8))
                         outstanding_homeworks = _filter_open_homeworks(
@@ -653,7 +659,7 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
                     [str(event_row["event_uid"]) for event_row in new_homework_rows],
                 )
 
-        for hours_left in COUNTDOWN_HOURS:
+        for hours_left in countdown_hours:
             countdown_rows = countdown_windows.get(hours_left) or []
             for event_row in countdown_rows:
                 countdown_key = f"{event_row['event_uid']}|{hours_left}h"

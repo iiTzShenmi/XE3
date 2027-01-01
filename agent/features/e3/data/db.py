@@ -119,12 +119,16 @@ def init_db() -> None:
               enabled INTEGER NOT NULL DEFAULT 1,
               timezone TEXT NOT NULL DEFAULT 'Asia/Taipei',
               schedule_json TEXT NOT NULL DEFAULT '["09:00","21:00"]',
+              countdown_json TEXT,
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL,
               FOREIGN KEY (user_id) REFERENCES users(id)
             )
             """
         )
+        # NULL countdown_json means "use DEFAULT_COUNTDOWN_HOURS"; "[]" means countdown alerts are off.
+        if not _has_column(conn, "reminder_prefs", "countdown_json"):
+            conn.execute("ALTER TABLE reminder_prefs ADD COLUMN countdown_json TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS notification_log (
@@ -497,7 +501,7 @@ def ensure_reminder_prefs(user_id: int):
             (user_id, now, now),
         )
         return conn.execute(
-            "SELECT enabled, timezone, schedule_json, updated_at FROM reminder_prefs WHERE user_id=?",
+            "SELECT enabled, timezone, schedule_json, countdown_json, updated_at FROM reminder_prefs WHERE user_id=?",
             (user_id,),
         ).fetchone()
 
@@ -517,6 +521,7 @@ def get_reminder_prefs_by_line_user_id(line_user_id: str):
               reminder_prefs.enabled AS enabled,
               reminder_prefs.timezone AS timezone,
               reminder_prefs.schedule_json AS schedule_json,
+              reminder_prefs.countdown_json AS countdown_json,
               reminder_prefs.updated_at AS updated_at
             FROM users
             JOIN reminder_prefs ON reminder_prefs.user_id = users.id
@@ -551,6 +556,20 @@ def update_reminder_schedule(user_id: int, schedule_list: list[str]) -> None:
             WHERE user_id=?
             """,
             (json.dumps(schedule_list, ensure_ascii=False), now, user_id),
+        )
+
+
+def update_reminder_countdown(user_id: int, countdown_hours: list[int]) -> None:
+    now = _utc_now_iso()
+    ensure_reminder_prefs(user_id)
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE reminder_prefs
+            SET countdown_json=?, updated_at=?
+            WHERE user_id=?
+            """,
+            (json.dumps(list(countdown_hours)), now, user_id),
         )
 
 
@@ -653,7 +672,8 @@ def list_reminder_targets():
               e3_accounts.updated_at AS account_updated_at,
               reminder_prefs.enabled AS enabled,
               reminder_prefs.timezone AS timezone,
-              reminder_prefs.schedule_json AS schedule_json
+              reminder_prefs.schedule_json AS schedule_json,
+              reminder_prefs.countdown_json AS countdown_json
             FROM users
             JOIN e3_accounts ON e3_accounts.user_id = users.id
             JOIN reminder_prefs ON reminder_prefs.user_id = users.id

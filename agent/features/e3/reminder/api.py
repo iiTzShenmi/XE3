@@ -1,5 +1,6 @@
 from .payloads import (
-    COUNTDOWN_HOURS,
+    COUNTDOWN_HOUR_OPTIONS,
+    DEFAULT_COUNTDOWN_HOURS,
     DEFAULT_BRIEFING_COORD_KEY,
     DEFAULT_BRIEFING_LOCATION,
     DEFAULT_LOOKAHEAD_HOURS,
@@ -11,6 +12,7 @@ from .payloads import (
     format_digest,
     format_grade_payload,
     format_new_homework_payload,
+    load_countdown_hours,
     load_schedule,
     morning_brief_lines,
     taipei_now,
@@ -23,7 +25,8 @@ from .worker import (
 )
 
 __all__ = [
-    "COUNTDOWN_HOURS",
+    "COUNTDOWN_HOUR_OPTIONS",
+    "DEFAULT_COUNTDOWN_HOURS",
     "DEFAULT_BRIEFING_COORD_KEY",
     "DEFAULT_BRIEFING_LOCATION",
     "DEFAULT_LOOKAHEAD_HOURS",
@@ -36,6 +39,7 @@ __all__ = [
     "format_digest",
     "format_grade_payload",
     "format_new_homework_payload",
+    "load_countdown_hours",
     "load_schedule",
     "morning_brief_lines",
     "process_due_reminders",

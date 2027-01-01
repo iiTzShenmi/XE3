@@ -60,6 +60,7 @@ from .data.db import (
     mark_missing_events_inactive,
     upsert_grade_item,
     update_reminder_enabled,
+    update_reminder_countdown,
     update_reminder_schedule,
     update_login_state,
     upsert_e3_account,
@@ -67,6 +68,13 @@ from .data.db import (
     upsert_user,
 )
 from .services.events import extract_events_from_fetch_all
+from .reminder.payloads import (
+    COUNTDOWN_HOUR_OPTIONS,
+    DEFAULT_COUNTDOWN_HOURS,
+    format_countdown_hours,
+    load_countdown_hours,
+    normalize_countdown_hours,
+)
 from .services.grade_calculator import calculate_grade_target
 from .data.file_proxy import build_proxy_url
 from .services.secrets import decrypt_secret, encrypt_secret
@@ -2248,19 +2256,38 @@ def _store_last_event_index(line_user_id, ordered_groups):
     _LAST_EVENT_INDEX[line_user_id] = mapping
 
 
-def _format_reminder_summary(enabled, schedule, timezone_name="Asia/Taipei"):
+def _format_reminder_summary(enabled, schedule, timezone_name="Asia/Taipei", countdown_hours=None):
     schedule_text = ", ".join(schedule) if schedule else "未設定"
+    countdown = DEFAULT_COUNTDOWN_HOURS if countdown_hours is None else countdown_hours
     return (
         "⏰ E3 提醒設定\n"
         "──────────\n"
         f"🟢 狀態：{'開啟' if enabled else '關閉'}\n"
         f"🌏 時區：{timezone_name}\n"
         f"🕘 時段：{schedule_text}\n"
+        f"⏳ 截止倒數：{format_countdown_hours(countdown)}\n"
         "▶️ 可先按 Test Reminder 看實際訊息內容。"
     )
 
 
-def _build_reminder_settings_flex(enabled, schedule, alt_text):
+def _parse_countdown_choice(tokens) -> list[int] | None:
+    """Parse `e3 remind countdown ...` arguments; return None when the input is invalid."""
+    raw = " ".join(str(token) for token in tokens).strip().lower()
+    if raw in {"off", "none", "關閉", "關"}:
+        return []
+    if raw in {"default", "預設"}:
+        return list(DEFAULT_COUNTDOWN_HOURS)
+    parts = [part for part in re.split(r"[\s,，+/、]+", raw.replace("小時", "").replace("h", "")) if part]
+    if not parts:
+        return None
+    hours = normalize_countdown_hours(parts)
+    if len(hours) != len(set(parts)):
+        return None
+    return hours
+
+
+def _build_reminder_settings_flex(enabled, schedule, alt_text, countdown_hours=None):
+    countdown = list(DEFAULT_COUNTDOWN_HOURS if countdown_hours is None else countdown_hours)
     status_text = "已開啟" if enabled else "已關閉"
     status_color = "#15803D" if enabled else "#B91C1C"
     bg_color = "#F0FDF4" if enabled else "#FEF2F2"
@@ -2281,7 +2308,7 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text):
             button["color"] = color
         return button
 
-    return {
+    flex = {
         "type": "flex",
         "altText": alt_text,
         "contents": {
@@ -2344,6 +2371,13 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text):
                             },
                             {
                                 "type": "text",
+                                "text": f"⏳ 截止倒數｜{format_countdown_hours(countdown)}",
+                                "size": "sm",
+                                "wrap": True,
+                                "color": "#0F172A",
+                            },
+                            {
+                                "type": "text",
                                 "text": "──────────",
                                 "size": "xs",
                                 "color": "#94A3B8",
@@ -2387,6 +2421,32 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text):
                         "wrap": True,
                         "color": "#334155",
                     },
+                    {
+                        "type": "text",
+                        "text": "⏳ 截止倒數",
+                        "weight": "bold",
+                        "size": "sm",
+                        "color": "#334155",
+                    },
+                    {
+                        "type": "box",
+                        "layout": "horizontal",
+                        "spacing": "sm",
+                        "contents": [
+                            _button("24+2 小時", "e3 remind countdown 24,2"),
+                            _button("只有 2 小時", "e3 remind countdown 2"),
+                            _button("關閉倒數", "e3 remind countdown off"),
+                        ],
+                    },
+                    {
+                        "type": "text",
+                        "text": "可自訂：e3 remind countdown 24,6,1（可選 "
+                        + "、".join(str(value) for value in COUNTDOWN_HOUR_OPTIONS)
+                        + " 小時）",
+                        "size": "xs",
+                        "wrap": True,
+                        "color": "#64748B",
+                    },
                 ],
             },
             "footer": {
@@ -2399,6 +2459,12 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text):
             },
         },
     }
+    return attach_message_meta(
+        flex,
+        reminder_enabled=bool(enabled),
+        reminder_schedule=list(schedule or []),
+        reminder_countdown_hours=countdown,
+    )
 
 
 def _build_text_summary_flex(title, text, *, color="#2563EB", alt_text=None):
@@ -3309,43 +3375,53 @@ def _handle_remind(tokens, line_user_id):
     if err:
         return err
 
-    prefs = ensure_reminder_prefs(user_id)
+    ensure_reminder_prefs(user_id)
     subcommand = tokens[1].lower() if len(tokens) >= 2 else "show"
 
-    if subcommand in {"show", "狀態"}:
-        schedule = _load_reminder_schedule(prefs)
-        text = _format_reminder_summary(bool(prefs["enabled"]), schedule, prefs["timezone"])
-        flex = _build_reminder_settings_flex(bool(prefs["enabled"]), schedule, text)
+    def _settings_response(prefix=""):
+        current = get_reminder_prefs(user_id)
+        enabled = bool(current["enabled"]) if current else False
+        schedule = _load_reminder_schedule(current)
+        countdown = load_countdown_hours(current)
+        timezone_name = current["timezone"] if current else "Asia/Taipei"
+        text = prefix + _format_reminder_summary(enabled, schedule, timezone_name, countdown)
+        flex = _build_reminder_settings_flex(enabled, schedule, text, countdown)
         return _line_response(text, messages=[flex] if flex else None)
+
+    if subcommand in {"show", "狀態"}:
+        return _settings_response()
 
     if subcommand in {"on", "開啟"}:
         update_reminder_enabled(user_id, True)
-        prefs = get_reminder_prefs(user_id)
-        schedule = _load_reminder_schedule(prefs)
-        text = "✅ 已開啟 E3 自動提醒。\n\n" + _format_reminder_summary(True, schedule, prefs["timezone"])
-        flex = _build_reminder_settings_flex(True, schedule, text)
-        return _line_response(text, messages=[flex] if flex else None)
+        return _settings_response("✅ 已開啟 E3 自動提醒。\n\n")
 
     if subcommand in {"off", "關閉"}:
         update_reminder_enabled(user_id, False)
-        prefs = get_reminder_prefs(user_id)
-        schedule = _load_reminder_schedule(prefs)
-        text = "🛑 已關閉 E3 自動提醒。\n\n" + _format_reminder_summary(False, schedule, prefs["timezone"])
-        flex = _build_reminder_settings_flex(False, schedule, text)
-        return _line_response(text, messages=[flex] if flex else None)
+        return _settings_response("🛑 已關閉 E3 自動提醒。\n\n")
 
     if subcommand in {"schedule", "time", "時段"}:
         choice = _schedule_choice_from_value(tokens[2] if len(tokens) >= 3 else "")
         if not choice:
             return "⚠️ 用法：`e3 remind schedule both|morning|evening`"
         update_reminder_schedule(user_id, choice)
-        prefs = get_reminder_prefs(user_id)
-        enabled = bool(prefs["enabled"]) if prefs else False
-        text = "🕘 已更新提醒時段。\n\n" + _format_reminder_summary(enabled, choice, prefs["timezone"])
-        flex = _build_reminder_settings_flex(enabled, choice, text)
-        return _line_response(text, messages=[flex] if flex else None)
+        return _settings_response("🕘 已更新提醒時段。\n\n")
 
-    return "⚠️ 用法：`e3 remind show`、`e3 remind on`、`e3 remind off`、`e3 remind schedule both|morning|evening`"
+    if subcommand in {"countdown", "倒數"}:
+        countdown_usage = (
+            "⚠️ 用法：`e3 remind countdown 24,2`、`e3 remind countdown off`、`e3 remind countdown default`\n"
+            "可選的小時數：" + "、".join(str(value) for value in COUNTDOWN_HOUR_OPTIONS)
+        )
+        choice = _parse_countdown_choice(tokens[2:])
+        if choice is None:
+            return countdown_usage
+        update_reminder_countdown(user_id, choice)
+        prefix = "⏳ 已關閉截止倒數提醒。\n\n" if not choice else "⏳ 已更新截止倒數提醒。\n\n"
+        return _settings_response(prefix)
+
+    return (
+        "⚠️ 用法：`e3 remind show`、`e3 remind on`、`e3 remind off`、"
+        "`e3 remind schedule both|morning|evening`、`e3 remind countdown 24,2|off|default`"
+    )
 
 
 def _login(action, logger, line_user_id):

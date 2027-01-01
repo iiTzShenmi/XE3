@@ -11,7 +11,10 @@ from agent.features.e3.views.payloads import attach_message_meta, line_response
 
 DEFAULT_LOOKAHEAD_HOURS = 36
 DEFAULT_SCHEDULE = ["09:00", "21:00"]
-COUNTDOWN_HOURS = [12, 2]
+# Hours before a deadline at which a countdown alert can be sent.
+# Users pick any subset of COUNTDOWN_HOUR_OPTIONS; DEFAULT_COUNTDOWN_HOURS applies until they do.
+COUNTDOWN_HOUR_OPTIONS = [24, 12, 6, 2, 1]
+DEFAULT_COUNTDOWN_HOURS = [24, 2]
 DEFAULT_BRIEFING_LOCATION = "新竹市東區"
 DEFAULT_BRIEFING_COORD_KEY = "新竹市"
 
@@ -49,6 +52,41 @@ def load_schedule(row: Any) -> list[str]:
         if slot and slot not in normalized:
             normalized.append(slot)
     return normalized or list(DEFAULT_SCHEDULE)
+
+
+def normalize_countdown_hours(values: Any) -> list[int]:
+    """Keep only supported countdown hours, sorted from earliest alert to latest."""
+    if not isinstance(values, (list, tuple, set)):
+        return []
+    selected = set()
+    for value in values:
+        try:
+            hours = int(str(value).strip())
+        except (TypeError, ValueError):
+            continue
+        if hours in COUNTDOWN_HOUR_OPTIONS:
+            selected.add(hours)
+    return sorted(selected, reverse=True)
+
+
+def load_countdown_hours(row: Any) -> list[int]:
+    """Return the user's countdown hours; an empty list means countdown alerts are off."""
+    raw = row_value(row, "countdown_json")
+    if raw is None or str(raw).strip() == "":
+        return list(DEFAULT_COUNTDOWN_HOURS)
+    try:
+        parsed = json.loads(str(raw))
+    except json.JSONDecodeError:
+        return list(DEFAULT_COUNTDOWN_HOURS)
+    if not isinstance(parsed, list):
+        return list(DEFAULT_COUNTDOWN_HOURS)
+    return normalize_countdown_hours(parsed)
+
+
+def format_countdown_hours(hours: list[int]) -> str:
+    if not hours:
+        return "關閉"
+    return " / ".join(f"{value} 小時" for value in hours) + "前"
 
 
 def format_due_label(value: Any) -> str:
