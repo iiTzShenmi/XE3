@@ -1,8 +1,10 @@
 # XE3
 
-XE3 is the academic assistant project in this workspace. It focuses on E3 course access, timelines, reminders, Discord/LINE delivery, and lightweight utility features.
+XE3 turns NYCU E3 course pages into structured data for Discord and LINE. It uses Selenium for login, requests for authenticated page fetches, and Beautiful Soup to extract course records from HTML.
 
-This repository now keeps XE3 code clearly separated from HomeVault projects. XE3 lives in `~/xe3`, while HomeVault-related projects live under `~/homevault`.
+**[How XE3 parses E3 pages](docs/E3_SCRAPING.md)** walks through a sample dashboard and homework page, from HTML to JSON. You can follow it without an E3 account or a running bot.
+
+To follow one assignment in the code, start with [course discovery](agent/features/e3/scraper/get_course/extract_course.py), then read the [assignment parser](agent/features/e3/scraper/fetch_data/__fetch_assignments.py) and the [cache reader](agent/features/e3/services/client.py).
 
 ## Features
 
@@ -59,10 +61,10 @@ agent/
         timeline_views.py
         payloads.py
       scraper/
-        ...
-      references/
-        har/
-        js/
+        get_course/
+        fetch_data/
+        config.py
+        update_all.py
     weather/
       service.py
       data/
@@ -115,7 +117,7 @@ Some old top-level modules still exist as thin wrappers so the app can keep runn
    pip install -r requirements.txt
    ```
 
-3. Configure [`.env`](/home/eason/xe3/.env):
+3. Create a local `.env` in the repository root:
 
    ```env
    PORT=5000

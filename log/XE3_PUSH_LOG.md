@@ -515,3 +515,8 @@
   - 真實帳號 5 份未繳作業 digest 通過 Components v2 驗證：676 字、13 components
   - 兩份新作業合併卡通過 Components v2 驗證：297 字、10 components
   - `discord-bot.service` 重啟後 Gateway、4 個 slash commands 與 reminder worker 均正常
+
+## 2027-01-01 — E3 scraper walkthrough
+
+- Added a README reading path and [HTML-to-JSON guide](../docs/E3_SCRAPING.md) with synthetic course and assignment examples.
+- Documentation only. No runtime or service changes.
