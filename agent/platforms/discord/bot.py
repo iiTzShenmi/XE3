@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from agent.core.config import discord_attachment_max_bytes, discord_bot_token, discord_command_prefix, discord_guild_id, discord_notify_user_id, public_base_url
-from agent.features.e3.service import handle_e3_command, run_e3_async_command
+from agent.features.e3.handler import handle_e3_command, run_e3_async_command
 from agent.features.e3.data.db import get_discord_delivery_target, get_user_id, init_db, upsert_discord_delivery_target
 from agent.features.e3.reminder.api import build_test_reminder_payloads, refresh_all_saved_accounts, start_reminder_worker
 from agent.features.e3.services.upload import (

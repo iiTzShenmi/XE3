@@ -13,14 +13,14 @@ from urllib.parse import quote, unquote, urlsplit
 
 import requests
 
-from agent.config import (
+from agent.core.config import (
     e3_file_proxy_max_bytes,
     e3_file_proxy_max_uses,
     e3_file_proxy_ttl_seconds,
     file_proxy_secret,
     public_base_url,
 )
-from ..client import get_runtime_root, make_user_key
+from ..services.client import get_runtime_root, make_user_key
 
 
 _USED_NONCES = {}

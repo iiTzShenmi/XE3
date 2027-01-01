@@ -4,7 +4,7 @@ import html
 import re
 from typing import Any
 
-from ..common import (
+from ..utils.common import (
     assignment_items,
     course_name_for_display,
     format_due_at_for_display,

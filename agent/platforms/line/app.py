@@ -16,7 +16,7 @@ from agent.core.config import (
     tunnel_watchdog_state_file,
 )
 from agent.features.weather.service import handle_city_weather, handle_location_weather
-from agent.features.e3.service import handle_e3_command
+from agent.features.e3.handler import handle_e3_command
 from agent.features.e3.data.file_proxy import FileProxyError, FileProxySessionExpired, attachment_content_disposition, prepare_proxy_download
 from agent.platforms.line.background import (
     build_processing_ack,

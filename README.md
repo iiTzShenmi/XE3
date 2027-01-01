@@ -17,6 +17,8 @@ To follow one assignment in the code, start with [course discovery](agent/featur
 ## Project Layout
 
 ```text
+app.py             # web entry point
+discord_bot.py     # Discord entry point
 apps/
   web/
     main.py
@@ -37,9 +39,7 @@ agent/
       messaging.py
   features/
     e3/
-      service.py
       handler.py
-      common.py        # compatibility wrapper
       data/
         db.py
         course_runtime.py
@@ -52,7 +52,11 @@ agent/
       services/
         client.py
         events.py
+        grade_calculator.py
+        monitoring.py
         secrets.py
+        upload.py
+        validation.py
       utils/
         common.py
       views/
@@ -73,17 +77,21 @@ agent/
         geolocation.py
         weather_api.py
 scripts/
+  check_e3_sync.py
   line_rich_menu.py
   cloudflared_tunnel.py
   tunnel_watchdog.py
 deploy/
   systemd/
-data/
+docs/
+log/
+tests/
+data/              # runtime data, not tracked
 ```
 
 ## Canonical Modules
 
-XE3 is currently in a compatibility period. The new structure above is the canonical one we should read and extend first.
+The structure above is the canonical one. Read and extend these modules directly.
 
 - `agent/core/`
   - shared runtime config and system status helpers
@@ -99,8 +107,6 @@ XE3 is currently in a compatibility period. The new structure above is the canon
   - shared E3 formatting and normalization helpers
 - `agent/features/weather/data/` and `agent/features/weather/services/`
   - city lookup and API access
-
-Some old top-level modules still exist as thin wrappers so the app can keep running during refactors. New code should prefer the canonical paths above.
 
 ## Setup
 
