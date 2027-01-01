@@ -63,10 +63,12 @@ def reminder_layout_kwargs(embed: discord.Embed | None, actions: list[dict[str, 
     state = reminder_state_from_actions(actions)
     countdown = state.get("reminder_countdown_hours")
     schedule = state.get("reminder_schedule")
+    notify_types = state.get("reminder_notify_types")
     return {
         "enabled": bool(state["reminder_enabled"]) if "reminder_enabled" in state else reminder_enabled_from_embed(embed),
         "schedule": list(schedule) if isinstance(schedule, list) and schedule else reminder_schedule_from_embed(embed),
         "countdown_hours": list(countdown) if isinstance(countdown, list) else None,
+        "notify_types": list(notify_types) if isinstance(notify_types, list) else None,
     }
 
 

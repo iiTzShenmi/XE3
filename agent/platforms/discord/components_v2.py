@@ -11,6 +11,7 @@ from agent.platforms.discord.views import (
     DiscordViewCallbacks,
     MessageCommandButton,
     ReminderCountdownSelect,
+    ReminderNotifySelect,
     ReminderScheduleSelect,
     ReminderTestButton,
     ReminderToggleButton,
@@ -306,6 +307,7 @@ def build_reminder_layout(
     enabled: bool,
     schedule: list[str],
     countdown_hours: list[int] | None = None,
+    notify_types: list[str] | None = None,
     timeout: float = 600,
 ) -> discord.ui.LayoutView:
     view = discord.ui.LayoutView(timeout=timeout)
@@ -319,6 +321,7 @@ def build_reminder_layout(
     )
     container.add_item(discord.ui.ActionRow(ReminderScheduleSelect(callbacks, user_id, schedule)))
     container.add_item(discord.ui.ActionRow(ReminderCountdownSelect(callbacks, user_id, countdown_hours)))
+    container.add_item(discord.ui.ActionRow(ReminderNotifySelect(callbacks, user_id, notify_types)))
     view.add_item(container)
     return view
 

@@ -341,7 +341,7 @@ def _handle_homevault(reply_token, line_user_id):
         "8) e3 詳情 <編號>\n"
         "9) e3 grades / e3 成績\n"
         "10) e3 files <課名關鍵字>\n"
-        "11) e3 remind show/on/off/countdown\n"
+        "11) e3 remind show/on/off/countdown/notify\n"
         "12) e3 幫助\n"
         "13) chksys"
     )

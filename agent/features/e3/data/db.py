@@ -120,6 +120,7 @@ def init_db() -> None:
               timezone TEXT NOT NULL DEFAULT 'Asia/Taipei',
               schedule_json TEXT NOT NULL DEFAULT '["09:00","21:00"]',
               countdown_json TEXT,
+              muted_notifications_json TEXT,
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL,
               FOREIGN KEY (user_id) REFERENCES users(id)
@@ -129,6 +130,9 @@ def init_db() -> None:
         # NULL countdown_json means "use DEFAULT_COUNTDOWN_HOURS"; "[]" means countdown alerts are off.
         if not _has_column(conn, "reminder_prefs", "countdown_json"):
             conn.execute("ALTER TABLE reminder_prefs ADD COLUMN countdown_json TEXT")
+        # NULL or "[]" muted_notifications_json means every notification type is on.
+        if not _has_column(conn, "reminder_prefs", "muted_notifications_json"):
+            conn.execute("ALTER TABLE reminder_prefs ADD COLUMN muted_notifications_json TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS notification_log (
@@ -501,7 +505,8 @@ def ensure_reminder_prefs(user_id: int):
             (user_id, now, now),
         )
         return conn.execute(
-            "SELECT enabled, timezone, schedule_json, countdown_json, updated_at FROM reminder_prefs WHERE user_id=?",
+            "SELECT enabled, timezone, schedule_json, countdown_json, muted_notifications_json, updated_at "
+            "FROM reminder_prefs WHERE user_id=?",
             (user_id,),
         ).fetchone()
 
@@ -522,6 +527,7 @@ def get_reminder_prefs_by_line_user_id(line_user_id: str):
               reminder_prefs.timezone AS timezone,
               reminder_prefs.schedule_json AS schedule_json,
               reminder_prefs.countdown_json AS countdown_json,
+              reminder_prefs.muted_notifications_json AS muted_notifications_json,
               reminder_prefs.updated_at AS updated_at
             FROM users
             JOIN reminder_prefs ON reminder_prefs.user_id = users.id
@@ -571,6 +577,30 @@ def update_reminder_countdown(user_id: int, countdown_hours: list[int]) -> None:
             """,
             (json.dumps(list(countdown_hours)), now, user_id),
         )
+
+
+def update_muted_notifications(user_id: int, muted: list[str]) -> None:
+    now = _utc_now_iso()
+    ensure_reminder_prefs(user_id)
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE reminder_prefs
+            SET muted_notifications_json=?, updated_at=?
+            WHERE user_id=?
+            """,
+            (json.dumps(list(muted)), now, user_id),
+        )
+
+
+def get_muted_notifications_json(user_id: int) -> str | None:
+    """Read-only lookup; unlike ensure_reminder_prefs it never creates a row."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT muted_notifications_json FROM reminder_prefs WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    return row["muted_notifications_json"] if row else None
 
 
 def get_grade_items(user_id: int):
@@ -673,7 +703,8 @@ def list_reminder_targets():
               reminder_prefs.enabled AS enabled,
               reminder_prefs.timezone AS timezone,
               reminder_prefs.schedule_json AS schedule_json,
-              reminder_prefs.countdown_json AS countdown_json
+              reminder_prefs.countdown_json AS countdown_json,
+              reminder_prefs.muted_notifications_json AS muted_notifications_json
             FROM users
             JOIN e3_accounts ON e3_accounts.user_id = users.id
             JOIN reminder_prefs ON reminder_prefs.user_id = users.id
@@ -691,9 +722,11 @@ def list_sync_targets():
               users.line_user_id AS line_user_id,
               e3_accounts.login_status AS login_status,
               e3_accounts.last_error AS last_error,
-              e3_accounts.updated_at AS account_updated_at
+              e3_accounts.updated_at AS account_updated_at,
+              reminder_prefs.muted_notifications_json AS muted_notifications_json
             FROM users
             JOIN e3_accounts ON e3_accounts.user_id = users.id
+            LEFT JOIN reminder_prefs ON reminder_prefs.user_id = users.id
             WHERE e3_accounts.encrypted_password IS NOT NULL
             ORDER BY users.id ASC
             """

@@ -5,7 +5,7 @@ from typing import Any, Awaitable, Callable
 
 import discord
 
-from agent.features.e3.reminder.payloads import COUNTDOWN_HOUR_OPTIONS, DEFAULT_COUNTDOWN_HOURS
+from agent.features.e3.reminder.payloads import COUNTDOWN_HOUR_OPTIONS, DEFAULT_COUNTDOWN_HOURS, NOTIFICATION_TYPE_LABELS
 
 MAX_SELECT_OPTIONS = 25
 
@@ -124,6 +124,38 @@ class ReminderCountdownSelect(discord.ui.Select):
         await self.callbacks.run_command(interaction, self.user_id, countdown_command_for_hours(hours))
 
 
+def notify_command_for_types(enabled_types: list[str]) -> str:
+    if not enabled_types:
+        return "e3 remind notify none"
+    ordered = [key for key in NOTIFICATION_TYPE_LABELS if key in enabled_types]
+    if len(ordered) == len(NOTIFICATION_TYPE_LABELS):
+        return "e3 remind notify all"
+    return "e3 remind notify " + ",".join(ordered)
+
+
+class ReminderNotifySelect(discord.ui.Select):
+    def __init__(self, callbacks: DiscordViewCallbacks, user_id: int, enabled_types: list[str] | None):
+        self.callbacks = callbacks
+        self.user_id = user_id
+        selected = set(NOTIFICATION_TYPE_LABELS if enabled_types is None else enabled_types)
+        options = [
+            discord.SelectOption(label=label, value=key, default=key in selected)
+            for key, label in NOTIFICATION_TYPE_LABELS.items()
+        ]
+        super().__init__(
+            placeholder="勾選要接收的通知類型（全部取消＝都不接收）",
+            min_values=0,
+            max_values=len(options),
+            options=options,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("這個提醒設定不是你的操作介面。")
+            return
+        await self.callbacks.run_command(interaction, self.user_id, notify_command_for_types(list(self.values)))
+
+
 class ReminderToggleView(discord.ui.View):
     def __init__(
         self,
@@ -132,6 +164,7 @@ class ReminderToggleView(discord.ui.View):
         enabled: bool,
         schedule: list[str] | None = None,
         countdown_hours: list[int] | None = None,
+        notify_types: list[str] | None = None,
         timeout: float = 600,
     ):
         super().__init__(timeout=timeout)
@@ -139,6 +172,7 @@ class ReminderToggleView(discord.ui.View):
         self.add_item(ReminderTestButton(callbacks, user_id))
         self.add_item(ReminderScheduleSelect(callbacks, user_id, schedule or ["09:00", "21:00"]))
         self.add_item(ReminderCountdownSelect(callbacks, user_id, countdown_hours))
+        self.add_item(ReminderNotifySelect(callbacks, user_id, notify_types))
 
 
 class MessageCommandButton(discord.ui.Button):

@@ -22,6 +22,7 @@ from ..data.db import (
     get_active_homework_events,
     get_events_due_between,
     get_grade_items,
+    get_muted_notifications_json,
     get_new_homework_candidates,
     has_cached_e3_events,
     has_cached_homework_identity,
@@ -47,8 +48,10 @@ from .payloads import (
     format_countdown_payload,
     format_grade_payload,
     format_new_homework_payload,
+    is_syllabus_exam_row,
     load_countdown_hours,
     load_schedule,
+    notification_enabled,
     taipei_now,
 )
 from ..services.secrets import decrypt_secret
@@ -333,6 +336,12 @@ def _due_schedule_slot(now: datetime, schedule: list[str]) -> tuple[datetime, st
     return max(candidates, key=lambda item: item[0]) if candidates else None
 
 
+def _drop_muted_events(rows: list[Any], target_row: Any) -> list[Any]:
+    if notification_enabled(target_row, "syllabus_exam"):
+        return rows
+    return [event for event in rows if not is_syllabus_exam_row(event)]
+
+
 def _load_countdown_windows(
     user_id: int,
     now: datetime,
@@ -475,6 +484,9 @@ def _sync_rows_bounded(rows: list[Any], logger) -> list[dict[str, Any]]:
 def _push_grade_changes(result: dict[str, Any], push_fn, logger) -> None:
     user_id = int(result["user_id"])
     user_key = str(result["user_key"])
+    # Grade notifications follow only their own switch, not the reminder on/off switch.
+    if not notification_enabled({"muted_notifications_json": get_muted_notifications_json(user_id)}, "grade"):
+        return
     for change in result.get("grade_changes") or []:
         change_key = f"{change['course_id']}|{change['item_name']}|{change['score']}"
         if notification_succeeded(user_id, "grade_posted", change_key):
@@ -500,6 +512,8 @@ def maybe_periodic_sync(row: Any, now, push_fn, logger) -> None:
     if not ok:
         return
 
+    if not notification_enabled(row, "grade"):
+        return
     for change in grade_changes:
         change_key = f"{change['course_id']}|{change['item_name']}|{change['score']}"
         if notification_succeeded(row["user_id"], "grade_posted", change_key):
@@ -636,6 +650,12 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
                 outstanding_homeworks = _filter_actionable_events(outstanding_homeworks, completion_lookup)
                 new_homework_rows = _filter_actionable_events(new_homework_rows, completion_lookup)
 
+        if new_homework_rows and not notification_enabled(row, "new_homework"):
+            # Muted: retire the candidates silently so re-enabling does not replay old homework.
+            for event_row in new_homework_rows:
+                mark_new_homework_announced(row["user_id"], str(event_row["event_uid"]))
+            new_homework_rows = []
+
         if new_homework_rows:
             ok = push_fn(
                 row["line_user_id"],
@@ -660,7 +680,7 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
                 )
 
         for hours_left in countdown_hours:
-            countdown_rows = countdown_windows.get(hours_left) or []
+            countdown_rows = _drop_muted_events(countdown_windows.get(hours_left) or [], row)
             for event_row in countdown_rows:
                 countdown_key = f"{event_row['event_uid']}|{hours_left}h"
                 if notification_succeeded(row["user_id"], "countdown_alert", countdown_key):
@@ -681,7 +701,7 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
         if _scheduled_digest_succeeded(row["user_id"], dedupe_key):
             continue
 
-        events = _merge_event_rows(digest_events, outstanding_homeworks, limit=16)
+        events = _merge_event_rows(_drop_muted_events(digest_events, row), outstanding_homeworks, limit=16)
         if not events:
             payload = build_empty_digest_payload(slot_text, row["line_user_id"])
             ok = push_fn(row["line_user_id"], payload)
@@ -807,9 +827,12 @@ def build_test_reminder_payloads(user_id: int) -> list[Any]:
     start_iso = now.astimezone(timezone.utc).isoformat()
     end_iso = (now + timedelta(hours=DEFAULT_LOOKAHEAD_HOURS)).astimezone(timezone.utc).isoformat()
     completion_lookup = _build_assignment_completion_lookup(user_key, _NullLogger())
-    due_events = _filter_actionable_events(
-        list(get_events_due_between(user_id, start_iso, end_iso, limit=8)),
-        completion_lookup,
+    due_events = _drop_muted_events(
+        _filter_actionable_events(
+            list(get_events_due_between(user_id, start_iso, end_iso, limit=8)),
+            completion_lookup,
+        ),
+        {"muted_notifications_json": get_muted_notifications_json(user_id)},
     )
     outstanding_homeworks = _filter_actionable_events(
         _filter_open_homeworks(
