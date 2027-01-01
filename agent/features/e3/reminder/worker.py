@@ -364,14 +364,14 @@ def sync_grade_items(user_id: int, courses: dict[str, Any]) -> list[dict[str, An
     return changes
 
 
-def sync_user_snapshot(row: Any, logger, persist_failure: bool = True) -> tuple[list[dict[str, Any]], bool]:
+def sync_user_snapshot(row: Any, logger, persist_failure: bool = True, *, portal_recovery: bool = False) -> tuple[list[dict[str, Any]], bool]:
     account_row = get_e3_account_by_user_id(row["user_id"])
     if not account_row or not account_row["encrypted_password"]:
         return [], False
 
     try:
         new_homework_alerts_enabled = has_cached_e3_events(row["user_id"])
-        password = decrypt_secret(account_row["encrypted_password"])
+        password = "" if portal_recovery else decrypt_secret(account_row["encrypted_password"])
         result = login_and_sync(
             account_row["e3_account"],
             password,
@@ -379,6 +379,11 @@ def sync_user_snapshot(row: Any, logger, persist_failure: bool = True) -> tuple[
             update_data=True,
             update_links=False,
         )
+        if portal_recovery and (
+            not result.get("registered_course_ids") or not result.get("courses")
+            or result["sync_status"]["state"] != "success"
+        ):
+            return [], False
         courses = result["courses"]
         calendar_events = result.get("calendar_events") or []
         events = extract_events_from_fetch_all(courses, calendar_events=calendar_events)

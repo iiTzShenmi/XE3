@@ -35,6 +35,9 @@ def extract_course():
                 if semester_filter in text:
                     courses[course_id] = safe_name(text)
 
+    if not courses and os.path.isfile(os.path.join(config.BASE_DIR, ".portal-session")):
+        raise RuntimeError("Portal returned no current courses. Check semester and dashboard layout.")
+
     # save as JSON
     try:
         save_json(config.COURSES_FILE, courses)

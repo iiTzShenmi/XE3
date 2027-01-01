@@ -495,6 +495,7 @@ def login_and_sync(
             write_sync_status(paths["BASE_DIR"], sync_status)
             return {
                 "courses": courses,
+                "registered_course_ids": list(stored_course_index),
                 "calendar_events": _read_home_calendar_events(paths["E3_MY_HTML"], course_lookup),
                 "home_preview": _read_home_page_preview(paths["E3_MY_HTML"]),
                 "workspace": paths["BASE_DIR"],

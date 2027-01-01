@@ -6,7 +6,11 @@ All examples below use synthetic data. You can read the whole flow on GitHub wit
 
 ## 1. Find the course
 
-[The session code](../agent/features/e3/scraper/get_course/get_user_data.py) tries saved cookies when fetching the dashboard at `/my/`. When login is needed, Selenium opens the login page, waits for the dashboard redirect and saves cookies for a requests session. The dashboard fetch handles expired sessions and redirect loops. XE3 saves the HTML as `e3_my.html`.
+[The session code](../agent/features/e3/scraper/get_course/get_user_data.py) tries saved cookies when fetching the dashboard at `/my/`. When the session expires, XE3 attempts one browser login. It accepts only an E3 dashboard with authenticated page markers. A failed login leaves the saved cookies, dashboard and course index intact.
+
+**For NYCU members on a personal desktop**, set `E3_INTERACTIVE_LOGIN=portal` before starting XE3. For example, in Bash run `export E3_INTERACTIVE_LOGIN=portal` in the terminal you use to start XE3. Valid cached sessions are still reused. When sign-in is needed, Chrome opens the [NYCU Portal entry for E3](https://portal.nycu.edu.tw/#/redirect/newe3p). Enter your credentials and complete any verification directly in Chrome, then wait for the E3 dashboard. Portal mode checks both the original tab and any new tab for up to three minutes. XE3 checks the dashboard again before saving the session.
+
+Use `E3_INTERACTIVE_LOGIN=1` for manual sign-in starting at the E3 login page or `0` for the default automated direct login. Keep verification codes out of chat and configuration files. The setting requires a graphical session and is unsuitable for a shared bot or headless server.
 
 [extract_course()](../agent/features/e3/scraper/get_course/extract_course.py) looks for a course link inside each current-course block. With the semester filter set to `115-1`, this block matches.
 
@@ -104,3 +108,16 @@ Within a course, duplicate titles collapse into a single record. The parser pref
 [The refresh logic](../agent/features/e3/scraper/update_all.py) checks each output file's modification time. By [default](../agent/features/e3/scraper/config.py), dynamic data such as assignments becomes due after 60 minutes. Timetables and outlines become due after 24 hours. These intervals determine eligibility when sync runs. Missing files and forced refreshes bypass the age check.
 
 For Lab 1, inspect the `42:assignments` result in `last_run.json`. A fresh cache can produce `skipped` even if another endpoint updated. If a fetch ran but the list is empty, check the heading, table class and cell count in the HTML. A successful HTTP request alone tells you nothing about whether those selectors matched.
+
+## Renew the Vault owner's session from Windows
+
+The Vault helper runs Chromium on Vault and forwards its window to your PC. Use a personal Windows desktop with a WSL terminal, working Linux GUI support (WSLg), OpenSSH and xauth. Use your own SSH alias in place of `vault`. The server needs SSH X11 forwarding, xauth, Snap Chromium with its matching driver, and an existing linked account identified by `DISCORD_NOTIFY_USER_ID`. The launcher uses the repository virtual environment or the Vault Python 3.12 installation. Run these commands in WSL.
+
+```bash
+ssh -Xt vault 'cd ~/xe3 && ./scripts/vault-portal --check'
+ssh -Xt vault 'cd ~/xe3 && ./scripts/vault-portal'
+```
+
+Only proceed with the second command if the display check window appeared. Sign in to NYCU as the account linked to the configured Discord owner. Complete verification in Chromium within three minutes. After the E3 dashboard opens, the browser closes. Confirm in the terminal only if you used the correct account. XE3 relies on your confirmation for account identity.
+
+The helper validates the dashboard using a separate HTTP request and replaces only the owner's session file under the sync lock. After releasing the lock, it refreshes the owner's courses, events and grades. A successful refresh clears the account error that would otherwise block periodic sync. It leaves the stored password unchanged. If the Portal session expires, the worker stops before attempting a direct password login. If the site invalidates the session later, repeat the second command.
