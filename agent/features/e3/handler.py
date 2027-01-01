@@ -20,6 +20,7 @@ from .utils.common import (
     format_due_at_full as _format_due_at_full,
     is_assignment_completed as _is_assignment_completed,
     is_discord_user_key as _is_discord_user_key,
+    is_syllabus_exam_topic,
     matches_course_keyword as _matches_course_keyword,
     normalize_due_at as _normalize_due_at,
     parse_due_at_sort_key as _parse_due_at_sort_key,
@@ -2617,7 +2618,7 @@ def _course_outline_summary(payload):
         class_date = _clean_outline_text(row.get("class_date"))
         if not topic or not class_date:
             continue
-        if not any(keyword in topic.lower() for keyword in ("exam", "midterm", "final", "quiz", "期中", "期末", "考試", "測驗")):
+        if not is_syllabus_exam_topic(topic):
             continue
         short_date = _short_exam_date(class_date)
         short_topic = _short_exam_topic(topic)

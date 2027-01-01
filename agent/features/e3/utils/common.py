@@ -3,6 +3,63 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 
+# Words that mark a syllabus row as an exam. Bare 期中/期末/final are not enough:
+# they also appear in 期中報告, 期末專題, final project.
+SYLLABUS_EXAM_PATTERNS = [
+    r"期中考",
+    r"期末考",
+    r"小考",
+    r"隨堂考",
+    r"考試",
+    r"測驗",
+    r"\bmid-?term\b",
+    r"\bfinal exam\b",
+    r"\bexam\b",
+    r"\bquiz\b",
+    r"\bsmall test\b",
+]
+# Words that turn an exam mention into something else: a review, a report, preparation, etc.
+SYLLABUS_EXAM_EXCLUDE_PATTERNS = [
+    r"檢討",
+    r"報告",
+    r"準備",
+    r"講解",
+    r"複習",
+    r"說明",
+    r"解答",
+    r"發回",
+    r"公布",
+    r"討論",
+    r"專題",
+    r"\breview\b",
+    r"\bpresentation\b",
+    r"\bproject\b",
+    r"\breport\b",
+    r"\bsolution",
+    r"\bdiscussion\b",
+    r"\bprep",
+]
+_SYLLABUS_SEGMENT_SPLIT = r"[，,；;。:：/|、\n()（）\[\]【】]+"
+
+
+def is_syllabus_exam_topic(topic: Any) -> bool:
+    """Return True when a syllabus row describes an exam itself.
+
+    The topic is split into short segments; an exam word counts only in a segment
+    with no exclude word, so "期中考（考前複習請看講義）" is an exam but
+    "期中考檢討" is not.
+    """
+    text = re.sub(r"\s+", " ", str(topic or "")).strip().lower()
+    if not text:
+        return False
+    for segment in re.split(_SYLLABUS_SEGMENT_SPLIT, text):
+        if not any(re.search(pattern, segment) for pattern in SYLLABUS_EXAM_PATTERNS):
+            continue
+        if any(re.search(pattern, segment) for pattern in SYLLABUS_EXAM_EXCLUDE_PATTERNS):
+            continue
+        return True
+    return False
+
 def matches_course_keyword(course_label: str, keyword: str) -> bool:
     if not keyword:
         return True
