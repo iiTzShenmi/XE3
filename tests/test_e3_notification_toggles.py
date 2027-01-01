@@ -216,9 +216,9 @@ def test_grade_push_follows_grade_switch(monkeypatch, muted_json, expected_pushe
 
 
 def test_notify_command_for_types():
-    assert notify_command_for_types(ALL_TYPES) == "e3 remind notify all"
-    assert notify_command_for_types([]) == "e3 remind notify none"
-    assert notify_command_for_types(["grade", "new_homework"]) == "e3 remind notify new_homework,grade"
+    assert notify_command_for_types(ALL_TYPES) == "e3 remind type all"
+    assert notify_command_for_types([]) == "e3 remind type none"
+    assert notify_command_for_types(["grade", "new_homework"]) == "e3 remind type new_homework,grade"
 
 
 @pytest.mark.asyncio
@@ -242,3 +242,33 @@ async def test_discord_reminder_settings_show_notify_select(callbacks):
     selects = [item for item in view.walk_children() if isinstance(item, ReminderNotifySelect)]
     assert len(selects) == 1
     assert {option.value for option in selects[0].options if option.default} == {"new_homework", "syllabus_exam"}
+
+
+SPEC_USER = "U-spec-commands"
+
+
+def _remind(text):
+    return handler._handle_remind(["remind", *text.split()], SPEC_USER)
+
+
+def _saved_prefs():
+    return db.get_reminder_prefs(db.upsert_user(SPEC_USER))
+
+
+def test_spec_before_command_sets_countdown(temp_db):
+    from agent.features.e3.reminder.payloads import load_countdown_hours
+
+    _remind("before 24h,3h")
+    assert load_countdown_hours(_saved_prefs()) == [24, 3]
+
+
+def test_spec_type_command_keeps_only_listed_types(temp_db):
+    _remind("type homework,grade")
+    assert load_muted_notifications(_saved_prefs()) == ["syllabus_exam"]
+
+
+@pytest.mark.parametrize("old_name", ["countdown 24h,2h", "notify grade off"])
+def test_old_command_names_are_not_accepted(temp_db, old_name):
+    reply = _remind(old_name)
+    text = reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
+    assert "用法" in text

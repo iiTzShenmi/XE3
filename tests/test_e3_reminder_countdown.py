@@ -188,8 +188,8 @@ def test_disabled_countdown_sends_nothing(monkeypatch):
 
 
 def test_countdown_command_for_hours():
-    assert countdown_command_for_hours([2, 24]) == "e3 remind countdown 24,2"
-    assert countdown_command_for_hours([]) == "e3 remind countdown off"
+    assert countdown_command_for_hours([2, 24]) == "e3 remind before 24h,2h"
+    assert countdown_command_for_hours([]) == "e3 remind before off"
 
 
 def test_reminder_settings_flex_carries_structured_state():

@@ -789,7 +789,7 @@ def _create_bot() -> commands.Bot:
         await _send_text_chunks(interaction, status_text, ephemeral=True)
 
     @e3_group.command(name="remind", description="提醒設定")
-    @app_commands.describe(action="show、on、off、test、countdown 24,2、notify grade off")
+    @app_commands.describe(action="show、on、off、test、before 24h,2h、type grade off")
     async def e3_remind(interaction: discord.Interaction, action: str = "show"):
         await _remember_interaction_target(interaction)
         normalized = (action or "show").strip().lower()

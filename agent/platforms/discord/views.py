@@ -92,8 +92,8 @@ class ReminderScheduleSelect(discord.ui.Select):
 
 def countdown_command_for_hours(hours: list[int]) -> str:
     if not hours:
-        return "e3 remind countdown off"
-    return "e3 remind countdown " + ",".join(str(value) for value in sorted(set(hours), reverse=True))
+        return "e3 remind before off"
+    return "e3 remind before " + ",".join(f"{value}h" for value in sorted(set(hours), reverse=True))
 
 
 class ReminderCountdownSelect(discord.ui.Select):
@@ -126,11 +126,11 @@ class ReminderCountdownSelect(discord.ui.Select):
 
 def notify_command_for_types(enabled_types: list[str]) -> str:
     if not enabled_types:
-        return "e3 remind notify none"
+        return "e3 remind type none"
     ordered = [key for key in NOTIFICATION_TYPE_LABELS if key in enabled_types]
     if len(ordered) == len(NOTIFICATION_TYPE_LABELS):
-        return "e3 remind notify all"
-    return "e3 remind notify " + ",".join(ordered)
+        return "e3 remind type all"
+    return "e3 remind type " + ",".join(ordered)
 
 
 class ReminderNotifySelect(discord.ui.Select):

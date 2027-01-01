@@ -2281,7 +2281,7 @@ def _format_reminder_summary(enabled, schedule, timezone_name="Asia/Taipei", cou
 
 
 def _parse_notify_choice(tokens, muted) -> list[str] | None:
-    """Parse `e3 remind notify ...` and return the new muted list, or None when invalid.
+    """Parse `e3 remind type ...` and return the new muted list, or None when invalid.
 
     Forms: `all`, `none`, `<types>` (the types to keep on), `<types> on|off` (switch only those).
     """
@@ -2316,7 +2316,7 @@ def _parse_notify_choice(tokens, muted) -> list[str] | None:
 
 
 def _parse_countdown_choice(tokens) -> list[int] | None:
-    """Parse `e3 remind countdown ...` arguments; return None when the input is invalid."""
+    """Parse `e3 remind before ...` arguments; return None when the input is invalid."""
     raw = " ".join(str(token) for token in tokens).strip().lower()
     if raw in {"off", "none", "關閉", "關"}:
         return []
@@ -2486,14 +2486,14 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text, countdown_hours=N
                         "layout": "horizontal",
                         "spacing": "sm",
                         "contents": [
-                            _button("24+2 小時", "e3 remind countdown 24,2"),
-                            _button("只有 2 小時", "e3 remind countdown 2"),
-                            _button("關閉倒數", "e3 remind countdown off"),
+                            _button("24+2 小時", "e3 remind before 24h,2h"),
+                            _button("只有 2 小時", "e3 remind before 2h"),
+                            _button("關閉倒數", "e3 remind before off"),
                         ],
                     },
                     {
                         "type": "text",
-                        "text": "可自訂：e3 remind countdown 24,6,1（可選 "
+                        "text": "可自訂：e3 remind before 24h,3h（可選 "
                         + "、".join(str(value) for value in COUNTDOWN_HOUR_OPTIONS)
                         + " 小時）",
                         "size": "xs",
@@ -3461,9 +3461,9 @@ def _handle_remind(tokens, line_user_id):
         update_reminder_schedule(user_id, choice)
         return _settings_response("🕘 已更新提醒時段。\n\n")
 
-    if subcommand in {"countdown", "倒數"}:
+    if subcommand in {"before", "倒數"}:
         countdown_usage = (
-            "⚠️ 用法：`e3 remind countdown 24,2`、`e3 remind countdown off`、`e3 remind countdown default`\n"
+            "⚠️ 用法：`e3 remind before 24h,2h`、`e3 remind before off`、`e3 remind before default`\n"
             "可選的小時數：" + "、".join(str(value) for value in COUNTDOWN_HOUR_OPTIONS)
         )
         choice = _parse_countdown_choice(tokens[2:])
@@ -3473,21 +3473,21 @@ def _handle_remind(tokens, line_user_id):
         prefix = "⏳ 已關閉截止倒數提醒。\n\n" if not choice else "⏳ 已更新截止倒數提醒。\n\n"
         return _settings_response(prefix)
 
-    if subcommand in {"notify", "通知"}:
+    if subcommand in {"type", "通知"}:
         choice = _parse_notify_choice(tokens[2:], load_muted_notifications(get_reminder_prefs(user_id)))
         if choice is None:
             return (
-                "⚠️ 用法：`e3 remind notify all`、`e3 remind notify none`、"
-                "`e3 remind notify grade off`、`e3 remind notify new_homework,grade`\n"
-                "類型：new_homework（新作業開放）、grade（成績公布）、syllabus_exam（課綱預定考試）"
+                "⚠️ 用法：`e3 remind type all`、`e3 remind type none`、"
+                "`e3 remind type grade off`、`e3 remind type homework,grade`\n"
+                "類型：homework（新作業開放）、grade（成績公布）、syllabus_exam（課綱預定考試）"
             )
         update_muted_notifications(user_id, choice)
         return _settings_response("🔔 已更新通知類型。\n\n")
 
     return (
         "⚠️ 用法：`e3 remind show`、`e3 remind on`、`e3 remind off`、"
-        "`e3 remind schedule both|morning|evening`、`e3 remind countdown 24,2|off|default`、"
-        "`e3 remind notify all|none|<類型> on|off`"
+        "`e3 remind schedule both|morning|evening`、`e3 remind before 24h,2h|off|default`、"
+        "`e3 remind type all|none|<類型> on|off`"
     )
 
 

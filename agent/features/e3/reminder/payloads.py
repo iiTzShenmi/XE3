@@ -13,7 +13,7 @@ DEFAULT_LOOKAHEAD_HOURS = 36
 DEFAULT_SCHEDULE = ["09:00", "21:00"]
 # Hours before a deadline at which a countdown alert can be sent.
 # Users pick any subset of COUNTDOWN_HOUR_OPTIONS; DEFAULT_COUNTDOWN_HOURS applies until they do.
-COUNTDOWN_HOUR_OPTIONS = [24, 12, 6, 2, 1]
+COUNTDOWN_HOUR_OPTIONS = [24, 12, 6, 3, 2, 1]
 DEFAULT_COUNTDOWN_HOURS = [24, 2]
 # Notification types a user can mute. Stored as the muted list, so a type added later starts on.
 NOTIFICATION_TYPE_LABELS = {
