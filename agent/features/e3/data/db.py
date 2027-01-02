@@ -276,12 +276,14 @@ def upsert_e3_account(
             """,
             (user_id, e3_account, encrypted_password, now, status, error, now, now),
         )
+        if status == "ok":
+            _insert_missing_reminder_prefs(conn, user_id, now)
 
 
 def update_login_state(user_id: int, status: str, error: str | None = None) -> None:
     now = _utc_now_iso()
     with get_conn() as conn:
-        conn.execute(
+        updated = conn.execute(
             """
             UPDATE e3_accounts
             SET login_status=?, last_error=?, updated_at=?
@@ -289,6 +291,8 @@ def update_login_state(user_id: int, status: str, error: str | None = None) -> N
             """,
             (status, error, now, user_id),
         )
+        if status == "ok" and updated.rowcount:
+            _insert_missing_reminder_prefs(conn, user_id, now)
 
 
 def get_e3_account_by_user_id(user_id: int):
@@ -485,17 +489,21 @@ def get_event_by_uid(user_id: int, event_uid: str):
         ).fetchone()
 
 
+def _insert_missing_reminder_prefs(conn: sqlite3.Connection, user_id: int, now: str) -> None:
+    # The worker joins on reminder_prefs. Commit defaults with the successful login.
+    conn.execute(
+        """
+        INSERT INTO reminder_prefs (user_id, enabled, timezone, schedule_json, created_at, updated_at)
+        VALUES (?, 1, 'Asia/Taipei', '["09:00","21:00"]', ?, ?)
+        ON CONFLICT(user_id) DO NOTHING
+        """,
+        (user_id, now, now),
+    )
+
+
 def ensure_reminder_prefs(user_id: int):
-    now = _utc_now_iso()
     with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO reminder_prefs (user_id, enabled, timezone, schedule_json, created_at, updated_at)
-            VALUES (?, 1, 'Asia/Taipei', '["09:00","21:00"]', ?, ?)
-            ON CONFLICT(user_id) DO NOTHING
-            """,
-            (user_id, now, now),
-        )
+        _insert_missing_reminder_prefs(conn, user_id, _utc_now_iso())
         return conn.execute(
             "SELECT enabled, timezone, schedule_json, updated_at FROM reminder_prefs WHERE user_id=?",
             (user_id,),

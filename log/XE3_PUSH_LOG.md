@@ -527,3 +527,7 @@
 - Support manual NYCU Portal verification on desktop and through SSH X11 for a linked Vault owner.
 - Refresh the owner's event and grade records before clearing the account error that blocked periodic reminders.
 - Replace legacy setup and chat instructions with a slash command reference and private configuration guidance.
+
+## 2027-01-02 — Restore missing reminder preferences
+
+Successful login and Portal recovery now create missing reminder settings in the same transaction as the account update. Existing schedules, time zones and disabled settings remain unchanged.
