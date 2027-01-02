@@ -244,16 +244,16 @@ def get_user_data(account, password, update_data=True, update_links=False, force
                     session=session, cookies=cookies, force=force_full, assignment_courses=assignment_courses,
                 ))
             except Exception as e:
-                print(f"[!] Warning: Could not update course data: {e}")
-                reports.append({"status": "partial", "endpoints": [{"name": "course_data", "status": "failed", "error": str(e)[:300]}]})
+                print(f"[!] Warning: Could not update course data: {type(e).__name__}")
+                reports.append({"status": "partial", "endpoints": [{"name": "course_data", "status": "failed", "error": type(e).__name__}]})
 
         if update_links:
             try:
                 from ..update_all import __update_file_links
                 reports.append(__update_file_links(session=session, cookies=cookies, force=force_full))
             except Exception as e:
-                print(f"[!] Warning: Could not update file links: {e}")
-                reports.append({"status": "partial", "endpoints": [{"name": "file_links", "status": "failed", "error": str(e)[:300]}]})
+                print(f"[!] Warning: Could not update file links: {type(e).__name__}")
+                reports.append({"status": "partial", "endpoints": [{"name": "file_links", "status": "failed", "error": type(e).__name__}]})
 
         reports = [report for report in reports if isinstance(report, dict)]
         if reports:

@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from .services.client import check_status, fetch_courses, fetch_file_links, fetch_timeline_snapshot, get_cache_status, login_and_sync, make_user_key
 from .services.client import clear_runtime_data
+from .services.sync_errors import sync_error_label
 from .data import course_runtime, file_catalog
 from .utils.common import (
     assignment_items as _assignment_items,
@@ -435,7 +436,7 @@ def _list_courses(logger, line_user_id):
         file_snapshot = fetch_file_links(make_user_key(line_user_id))
         cache_status = get_cache_status(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_list_courses_failed error=%s", exc)
+        logger.error("e3_list_courses_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 couldn't load your local E3 data.\nTry {_discord_command_hint('e3 login <帳號> <密碼>', line_user_id)} or {_discord_command_hint('e3 relogin', line_user_id)}."
             if _is_discord_user_key(line_user_id)
@@ -617,7 +618,7 @@ def _list_grades(logger, line_user_id):
         data = fetch_courses(make_user_key(line_user_id))
         cache_status = get_cache_status(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_list_grades_failed error=%s", exc)
+        logger.error("e3_list_grades_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 couldn't load your grade data.\nTry {_discord_command_hint('e3 relogin', line_user_id)}."
             if _is_discord_user_key(line_user_id)
@@ -806,7 +807,7 @@ def _grade_detail(action, tokens, logger, line_user_id):
         data = fetch_courses(make_user_key(line_user_id))
         cache_status = get_cache_status(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_grade_detail_failed error=%s", exc)
+        logger.error("e3_grade_detail_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 couldn't load that course's grade data.\nTry {_discord_command_hint('e3 relogin', line_user_id)}."
             if _is_discord_user_key(line_user_id)
@@ -1258,7 +1259,7 @@ def _grade_target(action, tokens, logger, line_user_id):
         data = fetch_courses(make_user_key(line_user_id))
         cache_status = get_cache_status(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_grade_target_failed error=%s", exc)
+        logger.error("e3_grade_target_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 暫時讀不到成績資料。\n先試試 {_discord_command_hint('e3 relogin', line_user_id)}。"
             if _is_discord_user_key(line_user_id)
@@ -1678,7 +1679,7 @@ def _list_news(tokens, logger, line_user_id):
         data = fetch_courses(make_user_key(line_user_id))
         cache_status = get_cache_status(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_list_news_failed error=%s", exc)
+        logger.error("e3_list_news_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 目前讀不到公告資料。\n先試試 {_discord_command_hint('e3 relogin', line_user_id)}。"
             if _is_discord_user_key(line_user_id)
@@ -1765,7 +1766,7 @@ def _news_detail(action, tokens, logger, line_user_id):
         try:
             data = fetch_courses(make_user_key(line_user_id))
         except Exception as exc:
-            logger.error("e3_news_detail_reload_failed error=%s", exc)
+            logger.error("e3_news_detail_reload_failed type=%s", type(exc).__name__)
             data = {}
         items = _collect_news_items(data)
         if re.fullmatch(r"n\d+", target.lower()):
@@ -1873,7 +1874,7 @@ def _list_files(tokens, logger, line_user_id):
         snapshot = fetch_file_links(make_user_key(line_user_id))
         cache_status = get_cache_status(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_list_files_failed error=%s", exc)
+        logger.error("e3_list_files_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 couldn't load your file index.\nTry {_discord_command_hint('e3 relogin', line_user_id)}."
             if _is_discord_user_key(line_user_id)
@@ -3025,7 +3026,7 @@ def _course_detail(action, tokens, logger, line_user_id):
         timeline_snapshot = fetch_timeline_snapshot(make_user_key(line_user_id))
         file_snapshot = fetch_file_links(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_course_detail_failed error=%s", exc)
+        logger.error("e3_course_detail_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 couldn't load that course detail.\nTry {_discord_command_hint('e3 relogin', line_user_id)} first."
             if _is_discord_user_key(line_user_id)
@@ -3093,7 +3094,7 @@ def _course_summary(action, tokens, logger, line_user_id):
         timeline_snapshot = fetch_timeline_snapshot(make_user_key(line_user_id))
         file_snapshot = fetch_file_links(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_course_summary_failed error=%s", exc)
+        logger.error("e3_course_summary_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 暫時無法打開這門課。\n先試試 {_discord_command_hint('e3 relogin', line_user_id)}。"
             if _is_discord_user_key(line_user_id)
@@ -3162,7 +3163,7 @@ def _course_homework(action, tokens, logger, line_user_id):
     try:
         courses = fetch_courses(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_course_homework_failed error=%s", exc)
+        logger.error("e3_course_homework_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 couldn't load that homework list.\nTry {_discord_command_hint('e3 relogin', line_user_id)}."
             if _is_discord_user_key(line_user_id)
@@ -3222,7 +3223,7 @@ def _course_homework_detail(action, tokens, logger, line_user_id):
     try:
         courses = fetch_courses(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_course_homework_detail_failed error=%s", exc)
+        logger.error("e3_course_homework_detail_failed type=%s", type(exc).__name__)
         return (
             f"⚠️ XE3 couldn't load that homework detail.\nTry {_discord_command_hint('e3 relogin', line_user_id)}."
             if _is_discord_user_key(line_user_id)
@@ -3314,7 +3315,7 @@ def _file_detail(action, tokens, logger, line_user_id):
     try:
         snapshot = fetch_file_links(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_file_detail_failed error=%s", exc)
+        logger.error("e3_file_detail_failed type=%s", type(exc).__name__)
         return "檔案列表讀取失敗，請先 `e3 relogin`。"
 
     courses = snapshot.get("courses") or {}
@@ -3396,7 +3397,7 @@ def _file_folders(action, tokens, logger, line_user_id):
     try:
         snapshot = fetch_file_links(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_file_folders_failed error=%s", exc)
+        logger.error("e3_file_folders_failed type=%s", type(exc).__name__)
         return "資料夾列表讀取失敗，請先 `e3 relogin`。"
 
     courses = snapshot.get("courses") or {}
@@ -3577,8 +3578,8 @@ def _link_account(user_id, line_user_id, account, password, logger, *, portal=Fa
             # A rejected modal must not disable reminders or replace the linked account.
             logger.error("discord_portal_login_failed type=%s", type(exc).__name__)
             return _format_e3_error(exc)
-        logger.error("e3_login_failed error=%s", exc)
-        upsert_e3_account(user_id, account, encrypt_secret(password), status="error", error=str(exc))
+        logger.error("e3_login_failed type=%s", type(exc).__name__)
+        upsert_e3_account(user_id, account, encrypt_secret(password), status="error", error=sync_error_label(exc))
         return _format_e3_error(exc)
 
 
@@ -3634,8 +3635,8 @@ def _relogin(logger, line_user_id):
             reply += "\n" + grade_summary
         return reply
     except Exception as exc:
-        logger.error("e3_relogin_failed error=%s", exc)
-        update_login_state(user_id, "error", str(exc))
+        logger.error("e3_relogin_failed type=%s", type(exc).__name__)
+        update_login_state(user_id, "error", sync_error_label(exc))
         if _is_discord_user_key(line_user_id) and "Portal renewal required" in str(exc):
             return "⚠️ NYCU Portal 工作階段已失效，請用 `/e3 login` 重新登入。"
         if "Exceeded 30 redirects" in str(exc) or "Portal renewal required" in str(exc):
@@ -3691,7 +3692,7 @@ def _sync_timeline_snapshot_for_user(user_id, line_user_id, logger):
     try:
         snapshot = fetch_timeline_snapshot(make_user_key(line_user_id))
     except Exception as exc:
-        logger.error("e3_timeline_snapshot_fetch_failed error=%s", exc)
+        logger.error("e3_timeline_snapshot_fetch_failed type=%s", type(exc).__name__)
         return None, {}
 
     if snapshot:

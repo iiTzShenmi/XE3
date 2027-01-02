@@ -11,8 +11,8 @@ def handle_city_weather(city_name, logger):
         try:
             weather = get_weather(lat, lon)
             return format_weather(city_name, weather)
-        except Exception:
-            logger.exception("city_weather_failed city=%s", city_name)
+        except Exception as exc:
+            logger.error("city_weather_failed type=%s", type(exc).__name__)
             return "抱歉，無法取得天氣資訊。"
 
     similar = [c for c in CITY_COORDINATES.keys() if city_name in c or c in city_name]
@@ -30,12 +30,8 @@ def handle_city_weather(city_name, logger):
             try:
                 weather = get_weather(nearest["lat"], nearest["lon"])
                 return format_weather(nearest["name"], weather)
-            except Exception:
-                logger.exception(
-                    "geocoded_city_weather_failed input=%s nearest=%s",
-                    city_name,
-                    nearest["name"],
-                )
+            except Exception as exc:
+                logger.error("geocoded_city_weather_failed type=%s", type(exc).__name__)
                 return "抱歉，無法取得天氣資訊。"
 
     return f"找不到 '{city_name}'，請查詢支援的城市或里別或嘗試再次更正名稱"
@@ -56,8 +52,8 @@ def handle_location_weather(location, logger):
         nearest = find_nearest_city(latitude, longitude)
         weather = get_weather(nearest["lat"], nearest["lon"])
         return format_weather(nearest["name"], weather, source)
-    except Exception:
-        logger.exception("location_weather_failed source=%s", "gps" if location else "ip")
+    except Exception as exc:
+        logger.error("location_weather_failed type=%s", type(exc).__name__)
         return "抱歉，無法取得位置天氣資訊"
 
 

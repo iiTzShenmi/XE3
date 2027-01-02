@@ -13,8 +13,8 @@ def cached_course_choices(discord_user_id: int, user_key_builder: Callable[[int]
     user_key = make_user_key(user_key_builder(discord_user_id))
     try:
         courses = fetch_courses(user_key)
-    except Exception:
-        logger.exception("discord_course_autocomplete_failed user=%s", discord_user_id)
+    except Exception as exc:
+        logger.error("discord_course_autocomplete_failed type=%s", type(exc).__name__)
         return []
 
     rows: list[tuple[str, str]] = []
@@ -77,8 +77,8 @@ async def autocomplete_course_homework(
         targets = list_assignment_targets(user_key_builder(interaction.user.id), course)
     except E3UploadError:
         return []
-    except Exception:
-        logger.exception("discord_homework_autocomplete_failed user=%s course=%s", interaction.user.id, course)
+    except Exception as exc:
+        logger.error("discord_homework_autocomplete_failed type=%s", type(exc).__name__)
         return []
 
     choices: list[app_commands.Choice[str]] = []

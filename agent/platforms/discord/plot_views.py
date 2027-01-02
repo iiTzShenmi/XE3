@@ -7,6 +7,8 @@ import logging
 
 import discord
 
+from .interaction_errors import InteractionErrorHandler
+
 from agent.features.plot.service import (
     CHART_TYPE_LABELS,
     MAX_PLOT_SELECT_OPTIONS,
@@ -67,7 +69,7 @@ def _sheet_option_description(sheet) -> str:
     return "｜".join(parts)[:100]
 
 
-class PlotWorkbookConfigView(discord.ui.View):
+class PlotWorkbookConfigView(InteractionErrorHandler, discord.ui.View):
     def __init__(
         self,
         *,
@@ -255,8 +257,8 @@ class _PlotGenerateButton(discord.ui.Button, _BaseOwnedComponent):
         except PlotRenderError as exc:
             await interaction.followup.send(f"⚠️ {exc}", ephemeral=True)
             return
-        except Exception:
-            logger.exception("discord_plot_render_failed user=%s", self.user_id)
+        except Exception as exc:
+            logger.error("discord_plot_render_failed type=%s", type(exc).__name__)
             await interaction.followup.send("⚠️ XE3 這次出圖失敗了，你可以先換一組 X / Y 再試一次。", ephemeral=True)
             return
 
@@ -303,7 +305,7 @@ class _PlotLabelButton(discord.ui.Button, _BaseOwnedComponent):
         )
 
 
-class PlotLabelsModal(discord.ui.Modal, title="自訂圖表標題與軸名"):
+class PlotLabelsModal(InteractionErrorHandler, discord.ui.Modal, title="自訂圖表標題與軸名"):
     def __init__(
         self,
         *,

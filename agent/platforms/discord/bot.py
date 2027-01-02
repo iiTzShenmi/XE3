@@ -185,10 +185,10 @@ async def _run_command_from_view(interaction: discord.Interaction, bot: commands
     if message is not None:
         try:
             edited = await _edit_message_from_payload(message, payload, bot=bot, user_id=user_id)
-        except discord.NotFound:
-            logger.info("discord_interaction_message_missing user=%s command=%s", user_id, command_text)
-        except discord.DiscordException:
-            logger.exception("discord_interaction_command_edit_failed user=%s command=%s", user_id, command_text)
+        except discord.NotFound as exc:
+            logger.info("discord_interaction_message_missing type=%s", type(exc).__name__)
+        except discord.DiscordException as exc:
+            logger.error("discord_interaction_command_edit_failed type=%s", type(exc).__name__)
     if not interaction.response.is_done():
         if edited:
             await interaction.response.defer()
@@ -310,8 +310,8 @@ async def _deliver_discord_dm(bot: commands.Bot, user_key: str, payload: Any) ->
     try:
         await _send_payload(user, payload, bot=bot, user_id=discord_user_id)
         return True
-    except discord.DiscordException:
-        logger.exception("discord_reminder_delivery_failed user=%s", user_key)
+    except discord.DiscordException as exc:
+        logger.error("discord_reminder_delivery_failed type=%s", type(exc).__name__)
     target_row = get_discord_delivery_target(user_key)
     channel_id = str(target_row["channel_id"] or "").strip() if target_row else ""
     if not channel_id:
@@ -325,14 +325,14 @@ async def _deliver_discord_dm(bot: commands.Bot, user_key: str, payload: Any) ->
     if channel is None:
         try:
             channel = await bot.fetch_channel(numeric_channel_id)
-        except discord.DiscordException:
-            logger.exception("discord_reminder_channel_fetch_failed user=%s channel=%s", user_key, channel_id)
+        except discord.DiscordException as exc:
+            logger.error("discord_reminder_channel_fetch_failed type=%s", type(exc).__name__)
             return False
     try:
         await _send_payload(channel, _reminder_channel_payload(payload, discord_user_id), bot=bot, user_id=discord_user_id)
         return True
-    except discord.DiscordException:
-        logger.exception("discord_reminder_channel_delivery_failed user=%s channel=%s", user_key, channel_id)
+    except discord.DiscordException as exc:
+        logger.error("discord_reminder_channel_delivery_failed type=%s", type(exc).__name__)
         return False
 
 
@@ -341,8 +341,8 @@ def _start_discord_reminder_worker(bot: commands.Bot) -> None:
         future = asyncio.run_coroutine_threadsafe(_deliver_discord_dm(bot, user_key, payload), bot.loop)
         try:
             return bool(future.result(timeout=60))
-        except Exception:
-            logger.exception("discord_reminder_future_failed user=%s", user_key)
+        except Exception as exc:
+            logger.error("discord_reminder_future_failed type=%s", type(exc).__name__)
             return False
 
     started = start_reminder_worker(
@@ -412,8 +412,8 @@ def _create_bot() -> commands.Bot:
             else:
                 synced = await bot.tree.sync()
                 logger.info("discord_app_commands_synced_global count=%s", len(synced))
-        except Exception:
-            logger.exception("discord_app_commands_sync_failed")
+        except Exception as exc:
+            logger.error("discord_app_commands_sync_failed type=%s", type(exc).__name__)
         _start_discord_reminder_worker(bot)
 
     @bot.command(name="homevault")
@@ -456,7 +456,7 @@ def _create_bot() -> commands.Bot:
         if isinstance(error, commands.NotOwner):
             await _send_text_chunks(ctx, "⚠️ 你沒有權限執行這個指令。")
             return
-        logger.exception("discord_prefix_command_failed", exc_info=error)
+        logger.error("discord_prefix_command_failed type=%s", type(getattr(error, "original", error)).__name__)
         await _send_text_chunks(ctx, "⚠️ 執行指令時發生問題，請稍後再試。")
 
     e3_group = app_commands.Group(name="e3", description="XE3 課程助理")
@@ -477,7 +477,7 @@ def _create_bot() -> commands.Bot:
         await interaction.response.defer(thinking=True)
         await _execute_e3_payload(interaction, "relogin", interaction.user.id, bot=bot)
 
-    @e3_group.command(name="refresh", description="重新整理所有已儲存的 E3 帳號")
+    @e3_group.command(name="refresh", description="重新整理所有透過 Discord 綁定的 E3 帳號")
     @_is_owner_check()
     async def e3_refresh(interaction: discord.Interaction):
         await interaction.response.defer(thinking=True, ephemeral=True)
@@ -598,18 +598,11 @@ def _create_bot() -> commands.Bot:
                 file_size=file_size,
             )
         except E3UploadError as exc:
-            logger.warning(
-                "discord_e3_upload_preflight_failed user=%s status=%s course=%s homework=%s error=%s",
-                interaction.user.id,
-                exc.status,
-                course,
-                homework,
-                exc,
-            )
+            logger.warning("discord_e3_upload_preflight_failed status=%s type=%s", exc.status, type(exc).__name__)
             await interaction.followup.send(f"⚠️ 預檢失敗｜`{exc.status}`\n{exc}", ephemeral=True)
             return
-        except Exception:
-            logger.exception("discord_e3_upload_preflight_crashed user=%s course=%s homework=%s", interaction.user.id, course, homework)
+        except Exception as exc:
+            logger.error("discord_e3_upload_preflight_crashed type=%s", type(exc).__name__)
             await interaction.followup.send("⚠️ 預檢發生非預期錯誤，請查看 XE3 journal。", ephemeral=True)
             return
         await interaction.followup.send(_format_upload_preflight(result), ephemeral=True)
@@ -690,14 +683,8 @@ def _create_bot() -> commands.Bot:
             )
         except E3UploadError as exc:
             logger.warning(
-                "discord_e3_upload_user_error operation_id=%s user=%s status=%s course=%s homework=%s files=%s error=%s",
-                operation_id,
-                interaction.user.id,
-                exc.status,
-                course,
-                homework,
-                filenames,
-                exc,
+                "discord_e3_upload_user_error operation_id=%s status=%s type=%s",
+                operation_id, exc.status, type(exc).__name__,
             )
             if exc.status == "not_available" and queue_if_unavailable and upload_files:
                 try:
@@ -715,14 +702,10 @@ def _create_bot() -> commands.Bot:
                         ephemeral=True,
                     )
                     return
-                except Exception:
-                    logger.exception(
-                        "discord_e3_upload_queue_failed operation_id=%s user=%s course=%s homework=%s files=%s",
-                        operation_id,
-                        interaction.user.id,
-                        course,
-                        homework,
-                        filenames,
+                except Exception as queue_exc:
+                    logger.error(
+                        "discord_e3_upload_queue_failed operation_id=%s type=%s",
+                        operation_id, type(queue_exc).__name__,
                     )
                     await interaction.followup.send(
                         f"⚠️ E3 狀態：`{exc.status}`\n{exc}\n\n排程建立失敗，請稍後再試。",
@@ -746,19 +729,12 @@ def _create_bot() -> commands.Bot:
                 return
             await interaction.followup.send(f"⚠️ E3 狀態：`{exc.status}`\n追蹤碼：`{operation_id}`\n{exc}", ephemeral=True)
             return
-        except discord.DiscordException:
-            logger.exception("discord_e3_upload_attachment_read_failed operation_id=%s user=%s files=%s", operation_id, interaction.user.id, filenames)
+        except discord.DiscordException as exc:
+            logger.error("discord_e3_upload_attachment_read_failed operation_id=%s type=%s", operation_id, type(exc).__name__)
             await interaction.followup.send("⚠️ Discord 附件讀取失敗，已取消整批上傳，請重新操作。", ephemeral=True)
             return
-        except Exception:
-            logger.exception(
-                "discord_e3_upload_failed operation_id=%s user=%s course=%s homework=%s files=%s",
-                operation_id,
-                interaction.user.id,
-                course,
-                homework,
-                filenames,
-            )
+        except Exception as exc:
+            logger.error("discord_e3_upload_failed operation_id=%s type=%s", operation_id, type(exc).__name__)
             await interaction.followup.send(
                 f"⚠️ E3 上傳流程失敗，請先回 E3 網頁確認目前作業狀態。\n追蹤碼：`{operation_id}`",
                 ephemeral=True,
@@ -856,7 +832,7 @@ def _create_bot() -> commands.Bot:
             preview = await asyncio.to_thread(parse_workbook_preview, filename, blob)
             state = default_plot_selection(preview)
         except Exception as exc:
-            logger.exception("discord_plot_excel_parse_failed user=%s file=%s", interaction.user.id, filename)
+            logger.error("discord_plot_excel_parse_failed type=%s", type(exc).__name__)
             await interaction.followup.send(f"⚠️ {_plot_error_message(exc)}", ephemeral=True)
             return
 
@@ -889,7 +865,7 @@ def _create_bot() -> commands.Bot:
             else:
                 await interaction.response.send_message(message, ephemeral=True)
             return
-        logger.exception("discord_app_command_failed", exc_info=error)
+        logger.error("discord_app_command_failed type=%s", type(getattr(error, "original", error)).__name__)
         message = "⚠️ 執行這個指令時發生問題，請稍後再試。"
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)

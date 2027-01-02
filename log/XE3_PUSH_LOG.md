@@ -545,3 +545,9 @@ Successful login and Portal recovery now create missing reminder settings in the
 - Distinguish exam dates from review sessions and keep exams that share a date with a report.
 - Keep headless Discord login on the canonical handler. Remove 22 compatibility modules, the unused periodic sync helper and the unused `exam_candidates` field from newly scraped outlines and timetables.
 - On startup, `init_db()` adds `countdown_json` and `muted_notifications_json` to existing reminder preferences.
+
+## 2027-01-02 — Discord account selection and safer logging after PR #4
+
+- Limit reminder and sync queries to Discord links, including manual refresh. Initialize the database before the reminder worker starts so existing schedules survive the upgrade.
+- Keep command text, login exception details and attachment names out of application logs. Retain operation names, error types and upload tracking IDs.
+- Cover legacy accounts, startup migration, retry behavior and Discord callback failures with synthetic fixtures.

@@ -1056,11 +1056,11 @@ def upload_assignment_files(
     operation_id = operation_id or uuid4().hex[:12]
     target = resolve_assignment_target(line_user_id, course, assignment_ref)
     LOGGER.info(
-        "e3_upload_started operation_id=%s course=%s cmid=%s files=%s total_size=%s replace=%s",
+        "e3_upload_started operation_id=%s course=%s cmid=%s file_count=%s total_size=%s replace=%s",
         operation_id,
         target.course_id,
         target.cmid,
-        [item.filename for item in normalized_files],
+        len(normalized_files),
         sum(len(item.content) for item in normalized_files),
         replace_existing,
     )
@@ -1106,11 +1106,10 @@ def upload_assignment_files(
     uploaded_filenames: list[str] = []
     for index, item in enumerate(normalized_files, start=1):
         LOGGER.info(
-            "e3_upload_stage operation_id=%s stage=upload_draft file_index=%s file_total=%s filename=%s",
+            "e3_upload_stage operation_id=%s stage=upload_draft file_index=%s file_total=%s",
             operation_id,
             index,
             len(normalized_files),
-            item.filename,
         )
         try:
             uploaded_filenames.append(
@@ -1169,11 +1168,11 @@ def upload_assignment_files(
         raise E3UploadError(f"E3 已回到作業頁，但找不到剛上傳的檔案：{missing}。請回 E3 網頁確認。", status="verification_failed")
 
     LOGGER.info(
-        "e3_upload_completed operation_id=%s course=%s cmid=%s filenames=%s",
+        "e3_upload_completed operation_id=%s course=%s cmid=%s file_count=%s",
         operation_id,
         target.course_id,
         target.cmid,
-        uploaded_filenames,
+        len(uploaded_filenames),
     )
 
     return UploadResult(
@@ -1394,7 +1393,7 @@ def process_due_upload_queue(push_fn, logger, target_predicate=None, *, limit: i
             push_fn(user_key, _queued_upload_failed_payload(row, str(exc)))
             continue
         except Exception as exc:
-            logger.exception("e3_queued_upload_failed queue_id=%s user=%s", queue_id, user_key)
+            logger.error("e3_queued_upload_failed queue_id=%s type=%s", queue_id, type(exc).__name__)
             if attempts < MAX_QUEUED_UPLOAD_ATTEMPTS:
                 mark_e3_upload_retry(queue_id, str(exc), _next_retry_iso())
                 continue

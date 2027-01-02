@@ -5,6 +5,8 @@ from typing import Any, Awaitable, Callable
 
 import discord
 
+from .interaction_errors import InteractionErrorHandler
+
 from agent.features.e3.reminder.payloads import COUNTDOWN_HOUR_OPTIONS, DEFAULT_COUNTDOWN_HOURS, NOTIFICATION_TYPE_LABELS
 
 MAX_SELECT_OPTIONS = 25
@@ -156,7 +158,7 @@ class ReminderNotifySelect(discord.ui.Select):
         await self.callbacks.run_command(interaction, self.user_id, notify_command_for_types(list(self.values)))
 
 
-class ReminderToggleView(discord.ui.View):
+class ReminderToggleView(InteractionErrorHandler, discord.ui.View):
     def __init__(
         self,
         callbacks: DiscordViewCallbacks,
@@ -226,7 +228,7 @@ class UriActionButton(discord.ui.Button):
         )
 
 
-class CommandButtonView(discord.ui.View):
+class CommandButtonView(InteractionErrorHandler, discord.ui.View):
     def __init__(self, callbacks: DiscordViewCallbacks, user_id: int, actions: list[dict[str, str]], timeout: float = 600):
         super().__init__(timeout=timeout)
         for action in actions[:5]:
@@ -283,7 +285,7 @@ class CommandSelect(discord.ui.Select):
         )
 
 
-class CommandSelectView(discord.ui.View):
+class CommandSelectView(InteractionErrorHandler, discord.ui.View):
     def __init__(self, callbacks: DiscordViewCallbacks, user_id: int, entries: list[tuple[str, str, dict[str, str]]], timeout: float = 600):
         super().__init__(timeout=timeout)
         self.add_item(CommandSelect(callbacks, user_id, entries))
@@ -317,7 +319,7 @@ def _select_option_emoji(action: dict[str, str]) -> str | None:
     return None
 
 
-class E3LoginModal(discord.ui.Modal, title="NYCU Portal 登入 E3"):
+class E3LoginModal(InteractionErrorHandler, discord.ui.Modal, title="NYCU Portal 登入 E3"):
     account = discord.ui.TextInput(label="NYCU Portal 帳號", placeholder="請輸入單一入口帳號", max_length=128)
     password = discord.ui.TextInput(
         label="NYCU Portal 密碼（輸入時可見）",

@@ -9,6 +9,9 @@ from agent.core.config import agent_db_path, legacy_agent_db_path
 
 
 _DB_LOCAL = threading.local()
+# The shared line_user_id column also contains legacy LINE links. SQLite GLOB
+# matches the Discord prefix case-sensitively and requires a nonempty ID.
+_DISCORD_USER_GLOB = "discord:?*"
 
 
 def _utc_now_iso():
@@ -717,7 +720,9 @@ def list_reminder_targets():
             JOIN e3_accounts ON e3_accounts.user_id = users.id
             JOIN reminder_prefs ON reminder_prefs.user_id = users.id
             WHERE reminder_prefs.enabled = 1
-            """
+              AND users.line_user_id GLOB ?
+            """,
+            (_DISCORD_USER_GLOB,),
         ).fetchall()
 
 
@@ -736,8 +741,10 @@ def list_sync_targets():
             JOIN e3_accounts ON e3_accounts.user_id = users.id
             LEFT JOIN reminder_prefs ON reminder_prefs.user_id = users.id
             WHERE e3_accounts.encrypted_password IS NOT NULL
+              AND users.line_user_id GLOB ?
             ORDER BY users.id ASC
-            """
+            """,
+            (_DISCORD_USER_GLOB,),
         ).fetchall()
 
 

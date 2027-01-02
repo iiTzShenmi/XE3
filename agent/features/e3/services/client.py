@@ -516,7 +516,7 @@ def login_and_sync(
                 "finished_at": utc_now_iso(),
                 "duration_seconds": round(time.monotonic() - started, 3),
                 "mode": mode,
-                "error": str(exc)[:500],
+                "error": type(exc).__name__,
             },
         )
         raise

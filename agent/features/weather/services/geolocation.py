@@ -17,7 +17,7 @@ def get_location_from_ip(user_id=None):
         if data.get("status") == "success":
             return (data.get("lat"), data.get("lon"))
     except Exception as exc:
-        print(f"IP geolocation failed: {exc}")
+        print(f"IP geolocation failed: {type(exc).__name__}")
         return None
 
 
@@ -72,5 +72,5 @@ def geocode_place(name):
         if results:
             return (float(results[0]["lat"]), float(results[0]["lon"]))
     except Exception as exc:
-        print(f"Geocoding failed for '{name}': {exc}")
+        print(f"Geocoding failed: {type(exc).__name__}")
     return None

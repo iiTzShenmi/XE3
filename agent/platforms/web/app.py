@@ -95,8 +95,8 @@ def e3_file_proxy(token):
             exc.status_code,
             {"Content-Type": "text/html; charset=utf-8"},
         )
-    except (requests.RequestException, OSError):
-        logger.exception("e3_file_proxy_request_failed")
+    except (requests.RequestException, OSError) as exc:
+        logger.error("e3_file_proxy_request_failed type=%s", type(exc).__name__)
         return (
             _render_proxy_error_page("E3 下載失敗", "伺服器目前無法從 E3 取得檔案，請稍後再試。"),
             502,

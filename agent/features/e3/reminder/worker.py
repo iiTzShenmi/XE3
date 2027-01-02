@@ -11,8 +11,6 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
-import requests
-
 from agent.core.config import e3_reminder_poll_seconds, e3_sync_interval_minutes, e3_sync_max_workers, reminder_worker_lock_file
 
 from ..services.client import fetch_courses, get_runtime_root, login_and_sync, make_user_key
@@ -28,6 +26,7 @@ from ..data.db import (
     has_cached_e3_events,
     has_cached_homework_identity,
     get_line_user_id_by_user_id,
+    init_db,
     list_reminder_targets,
     list_sync_targets,
     log_notification,
@@ -55,6 +54,7 @@ from .payloads import (
     taipei_now,
 )
 from ..services.secrets import decrypt_secret
+from ..services.sync_errors import is_transient_sync_error, looks_transient_error_text
 from ..services.monitoring import read_sync_status, utc_now_iso, write_reminder_worker_status
 
 _STARTED = False
@@ -62,23 +62,6 @@ _LOCK = threading.Lock()
 _WORKER_LOCK_HANDLE: Optional[Any] = None
 PRE_REMINDER_SYNC_MINUTES = 10
 REMINDER_CATCHUP_MINUTES = 30
-TRANSIENT_SYNC_ERROR_MARKERS = (
-    "temporary failure in name resolution",
-    "nameresolutionerror",
-    "failed to resolve",
-    "nodename nor servname provided",
-    "name or service not known",
-    "no route to host",
-    "network is unreachable",
-    "connection refused",
-    "connection reset",
-    "connection aborted",
-    "connection timed out",
-    "read timed out",
-    "connect timeout",
-    "max retries exceeded",
-    "remote end closed connection",
-)
 
 
 def _row_value(row: Any, key: str, default: Any = None) -> Any:
@@ -97,8 +80,8 @@ def _row_value(row: Any, key: str, default: Any = None) -> Any:
 def _build_assignment_completion_lookup(user_key: str, logger):
     try:
         return assignment_statuses(fetch_courses(make_user_key(user_key)))
-    except Exception:
-        logger.exception("e3_assignment_completion_lookup_failed")
+    except Exception as exc:
+        logger.error("e3_assignment_completion_lookup_failed type=%s", type(exc).__name__)
         return None
 
 
@@ -134,36 +117,11 @@ def _parse_iso_timestamp(value: Any):
         return None
 
 
-def _exception_chain(exc: BaseException):
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        yield current
-        current = current.__cause__ or current.__context__
-
-
-def _looks_transient_error_text(value: Any) -> bool:
-    lowered = str(value or "").strip().lower()
-    if not lowered:
-        return False
-    return any(marker in lowered for marker in TRANSIENT_SYNC_ERROR_MARKERS)
-
-
-def _is_transient_sync_error(exc: BaseException) -> bool:
-    for item in _exception_chain(exc):
-        if isinstance(item, (requests.ConnectionError, requests.Timeout, TimeoutError, ConnectionError)):
-            return True
-        if _looks_transient_error_text(item):
-            return True
-    return False
-
-
 def _login_status_allows_cached_reminders(row: Any) -> bool:
     status = str(_row_value(row, "login_status", "")).strip()
     if status == "ok":
         return True
-    return status == "error" and _looks_transient_error_text(_row_value(row, "last_error", ""))
+    return status == "error" and looks_transient_error_text(_row_value(row, "last_error", ""))
 
 
 def _scheduled_digest_succeeded(user_id: int, dedupe_key: str) -> bool:
@@ -418,9 +376,9 @@ def sync_user_snapshot(
         update_login_state(row["user_id"], "ok", None)
         return grade_changes, True
     except Exception as exc:
-        logger.exception("e3_periodic_sync_failed user=%s", row["line_user_id"])
-        if persist_failure and not _is_transient_sync_error(exc):
-            update_login_state(row["user_id"], "error", str(exc))
+        logger.error("e3_periodic_sync_failed type=%s", type(exc).__name__)
+        if persist_failure and not is_transient_sync_error(exc):
+            update_login_state(row["user_id"], "error", type(exc).__name__)
         return [], False
 
 
@@ -459,7 +417,7 @@ def _sync_rows_bounded(rows: list[Any], logger) -> list[dict[str, Any]]:
             try:
                 result = future.result()
             except Exception as exc:
-                logger.exception("e3_parallel_sync_worker_failed user=%s", row.get("line_user_id"))
+                logger.error("e3_parallel_sync_worker_failed type=%s", type(exc).__name__)
                 result = {
                     "user_id": int(row["user_id"]),
                     "user_key": str(row["line_user_id"]),
@@ -469,7 +427,7 @@ def _sync_rows_bounded(rows: list[Any], logger) -> list[dict[str, Any]]:
                     "course_count": 0,
                     "validation_issue_count": 0,
                     "endpoint_failure_count": 0,
-                    "error": str(exc)[:300],
+                    "error": type(exc).__name__,
                 }
             results_by_user[result["user_id"]] = result
     return [results_by_user[int(row["user_id"])] for row in row_dicts]
@@ -491,7 +449,7 @@ def _push_grade_changes(result: dict[str, Any], push_fn, logger) -> None:
         push_ok = push_fn(user_key, format_grade_payload(change))
         log_notification(user_id, "grade_posted", "sent" if push_ok else "failed", details=change_key)
         if not push_ok:
-            logger.error("e3_grade_push_failed user=%s item=%s", user_key, change.get("item_name"))
+            logger.error("e3_grade_push_failed")
 
 
 def process_periodic_syncs(now, push_fn, logger, target_predicate=None) -> None:
@@ -740,7 +698,7 @@ def worker_loop(push_fn: Callable[[str, Any], bool], logger, interval_seconds: i
                 }
             )
         except Exception as exc:
-            logger.exception("e3_reminder_loop_failed")
+            logger.error("e3_reminder_loop_failed type=%s", type(exc).__name__)
             write_reminder_worker_status(
                 {
                     "state": "degraded",
@@ -749,7 +707,7 @@ def worker_loop(push_fn: Callable[[str, Any], bool], logger, interval_seconds: i
                     "interval_seconds": interval_seconds,
                     "last_tick_at": started_at,
                     "last_success_at": last_success_at,
-                    "last_error": str(exc)[:500],
+                    "last_error": type(exc).__name__,
                 }
             )
         time.sleep(interval_seconds)
@@ -773,6 +731,8 @@ def start_reminder_worker(push_fn: Callable[[str, Any], bool], logger, target_pr
     with _LOCK:
         if _STARTED:
             return False
+        # The worker can run before the first command on a new or upgraded database.
+        init_db()
         if not acquire_worker_lock():
             logger.info("e3_reminder_worker_skipped reason=lock_held")
             return False
@@ -802,7 +762,7 @@ def build_test_reminder_payloads(user_id: int) -> list[Any]:
     user_key = get_line_user_id_by_user_id(user_id) or "discord:test"
 
     class _NullLogger:
-        def exception(self, *args, **kwargs):
+        def error(self, *args, **kwargs):
             return None
 
     now = taipei_now()

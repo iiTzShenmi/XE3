@@ -48,7 +48,7 @@ def _run_fetch(name, output_path, interval_minutes, fetch_fn, *, force=False):
         return {
             "name": name,
             "status": "failed",
-            "error": str(exc)[:300],
+            "error": type(exc).__name__,
             "duration_seconds": round(time.monotonic() - started, 3),
         }
     if result is False:

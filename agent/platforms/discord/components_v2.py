@@ -6,6 +6,7 @@ from typing import Iterable
 
 import discord
 
+from .interaction_errors import SafeLayoutView
 from agent.platforms.discord.views import (
     CommandSelect,
     DiscordViewCallbacks,
@@ -235,7 +236,7 @@ def build_embed_layout(
     actions: list[dict[str, str]] | None = None,
     timeout: float = 600,
 ) -> discord.ui.LayoutView:
-    view = discord.ui.LayoutView(timeout=timeout)
+    view = SafeLayoutView(timeout=timeout)
     remaining_text = MAX_LAYOUT_TEXT
     for idx, embed in enumerate(embeds[:6]):
         item_actions = actions if idx == 0 else None
@@ -282,7 +283,7 @@ def build_select_layout(
     entries: list[tuple[str, str, dict[str, str]]],
     timeout: float = 600,
 ) -> discord.ui.LayoutView:
-    view = discord.ui.LayoutView(timeout=timeout)
+    view = SafeLayoutView(timeout=timeout)
     container = _embed_container(summary, callbacks=callbacks, user_id=user_id)
     container.add_item(discord.ui.Separator(visible=False, spacing=discord.SeparatorSpacing.small))
     container.add_item(
@@ -310,7 +311,7 @@ def build_reminder_layout(
     notify_types: list[str] | None = None,
     timeout: float = 600,
 ) -> discord.ui.LayoutView:
-    view = discord.ui.LayoutView(timeout=timeout)
+    view = SafeLayoutView(timeout=timeout)
     container = _embed_container(embed, callbacks=callbacks, user_id=user_id)
     container.add_item(discord.ui.Separator(visible=False, spacing=discord.SeparatorSpacing.small))
     container.add_item(
