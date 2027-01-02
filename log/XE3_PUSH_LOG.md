@@ -531,3 +531,9 @@
 ## 2027-01-02 — Restore missing reminder preferences
 
 Successful login and Portal recovery now create missing reminder settings in the same transaction as the account update. Existing schedules, time zones and disabled settings remain unchanged.
+
+## 2027-01-02 — Headless NYCU Portal login on Discord
+
+- Discord `/e3 login` submits once in a fresh headless browser and replies privately. Interactive verification stops the attempt.
+- Verify the E3 dashboard in the browser and over HTTP and check current courses before replacing a session. A rejected sign-in preserves the linked account.
+- Keep scheduled checks and `/e3 relogin` on the existing session path. Report partial course updates separately.

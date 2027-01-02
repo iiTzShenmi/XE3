@@ -14,11 +14,14 @@ XE3 brings NYCU E3 courses, deadlines, announcements and grades to Discord and L
 
 | Where you run XE3 | How to sign in |
 | --- | --- |
+| Discord, NYCU member | Use `/e3 login` for a fresh headless NYCU Portal sign-in. The form shows the password while typing. Only you see the reply. |
 | Personal desktop, NYCU member | Set `E3_INTERACTIVE_LOGIN=portal` before launching XE3. Complete verification in the [NYCU Portal](https://portal.nycu.edu.tw/#/redirect/newe3p) when Chrome opens. |
 | Headless Vault, already linked Discord owner | Follow the [SSH display check and renewal guide](docs/E3_SCRAPING.md#renew-the-vault-owners-session-from-windows). Only the configured owner's session is renewed. |
 | Account eligible for direct E3 login | The default mode uses the E3 login form. Set `E3_INTERACTIVE_LOGIN=1` on a personal desktop to complete verification manually. |
 
-The browser opens on the machine running XE3. Keep interactive mode off shared bot processes. Valid sessions are reused. A data refresh may use the existing session, so it does not guarantee a new Portal login.
+The Discord modal submits once and stops if Portal requires interactive verification. XE3 checks the E3 dashboard and current courses before replacing the session. The bot stores the linked password encrypted, as with existing links. Use `/e3 login` again to renew an expired session.
+
+The browser runs on the machine hosting XE3. Keep interactive mode off shared bot processes. Refreshes and scheduled checks can reuse valid sessions. They never start the Discord modal's headless Portal flow.
 
 ## Run locally
 
@@ -54,7 +57,7 @@ Keep credentials, verification codes, cookies, HAR captures and the `data/` dire
 | Slash command | Purpose |
 | --- | --- |
 | `/e3 help` | Show available actions |
-| `/e3 login` | Open the account linking form |
+| `/e3 login` | Link or renew your account through NYCU Portal |
 | `/e3 status` | Check account state, sync results and reminder health |
 | `/e3 relogin` | Refresh the linked account using its available session |
 | `/e3 course`, `/e3 news`, `/e3 grades` | Browse course data |

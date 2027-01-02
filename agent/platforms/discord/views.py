@@ -238,11 +238,11 @@ def _select_option_emoji(action: dict[str, str]) -> str | None:
     return None
 
 
-class E3LoginModal(discord.ui.Modal, title="E3 登入"):
-    account = discord.ui.TextInput(label="帳號", placeholder="請輸入 E3 帳號", max_length=128)
+class E3LoginModal(discord.ui.Modal, title="NYCU Portal 登入 E3"):
+    account = discord.ui.TextInput(label="NYCU Portal 帳號", placeholder="請輸入單一入口帳號", max_length=128)
     password = discord.ui.TextInput(
-        label="密碼",
-        placeholder="請輸入 E3 密碼",
+        label="NYCU Portal 密碼（輸入時可見）",
+        placeholder="請輸入單一入口密碼，勿填驗證碼",
         style=discord.TextStyle.short,
         max_length=128,
     )
@@ -252,4 +252,4 @@ class E3LoginModal(discord.ui.Modal, title="E3 登入"):
         self.callbacks = callbacks
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        await self.callbacks.run_login_modal(interaction, self.account.value.strip(), self.password.value.strip())
+        await self.callbacks.run_login_modal(interaction, self.account.value.strip(), self.password.value)
