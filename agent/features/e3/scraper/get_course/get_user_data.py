@@ -186,7 +186,7 @@ def ensure_authenticated_session(account, password):
     return session, cookies
 
 
-def get_user_data(account, password, update_data=True, update_links=False, force_full=False):
+def get_user_data(account, password, update_data=True, update_links=False, force_full=False, assignment_courses=()):
     """
     Fetch dashboard page and extract course list.
     Returns: dict {course_id: course_name} or {}
@@ -202,7 +202,9 @@ def get_user_data(account, password, update_data=True, update_links=False, force
         if update_data:
             try:
                 from ..update_all import __update_course_data
-                reports.append(__update_course_data(session=session, cookies=cookies, force=force_full))
+                reports.append(__update_course_data(
+                    session=session, cookies=cookies, force=force_full, assignment_courses=assignment_courses,
+                ))
             except Exception as e:
                 print(f"[!] Warning: Could not update course data: {e}")
                 reports.append({"status": "partial", "endpoints": [{"name": "course_data", "status": "failed", "error": str(e)[:300]}]})

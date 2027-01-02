@@ -37,8 +37,7 @@ from ..data.db import (
     upsert_event,
     upsert_grade_item,
 )
-from ..services.events import extract_events_from_fetch_all
-from ..utils.common import assignment_items, is_assignment_completed, normalize_title_token
+from ..services.events import assignment_statuses, extract_events_from_fetch_all, matches_completed_assignment
 from .payloads import (
     COUNTDOWN_HOURS,
     DEFAULT_LOOKAHEAD_HOURS,
@@ -91,64 +90,34 @@ def _row_value(row: Any, key: str, default: Any = None) -> Any:
     return default if value is None else value
 
 
-def _build_assignment_completion_lookup(user_key: str, logger) -> dict[tuple[str, str], bool]:
+def _build_assignment_completion_lookup(user_key: str, logger):
     try:
-        courses = fetch_courses(make_user_key(user_key))
+        return assignment_statuses(fetch_courses(make_user_key(user_key)))
     except Exception:
-        logger.exception("e3_assignment_completion_lookup_failed user=%s", user_key)
-        return {}
+        logger.exception("e3_assignment_completion_lookup_failed")
+        return None
 
-    lookup: dict[tuple[str, str], bool] = {}
-    for payload in (courses or {}).values():
-        if not isinstance(payload, dict):
-            continue
-        course_id = str(payload.get("_course_id") or "").strip()
-        if not course_id:
-            continue
-        for item in assignment_items(payload):
-            if not isinstance(item, dict):
+
+def _needs_assignment_check(row: Any) -> bool:
+    payload = _homework_payload(row)
+    return (_row_value(row, "event_type") == "homework"
+            or payload.get("source") == "calendar_upcoming"
+            or "category" in payload)
+
+
+def _filter_actionable_events(rows: list[Any], completion_lookup) -> list[Any]:
+    actionable = []
+    for row in rows:
+        if _needs_assignment_check(row):
+            if completion_lookup is None or _is_terminal_homework_event(row):
                 continue
-            title = normalize_title_token(item.get("title") or item.get("name"))
-            if not title:
+            if matches_completed_assignment(
+                completion_lookup, _row_value(row, "course_id"), _row_value(row, "title"),
+                _row_value(row, "due_at"), _row_value(row, "event_type"),
+            ):
                 continue
-            lookup[(course_id, title)] = is_assignment_completed(item)
-    return lookup
-
-
-def _titles_similar(left: str, right: str) -> bool:
-    if not left or not right:
-        return False
-    if min(len(left), len(right)) < 6:
-        return False
-    return left in right or right in left
-
-
-def _is_completed_homework_event(row: Any, completion_lookup: dict[tuple[str, str], bool]) -> bool:
-    if str(_row_value(row, "event_type", "")).strip() != "homework":
-        return False
-    if not completion_lookup:
-        return False
-
-    course_id = str(_row_value(row, "course_id", "")).strip()
-    title = normalize_title_token(_row_value(row, "title", ""))
-    if not course_id or not title:
-        return False
-
-    if completion_lookup.get((course_id, title)) is True:
-        return True
-
-    for (lookup_course_id, lookup_title), is_completed in completion_lookup.items():
-        if not is_completed or lookup_course_id != course_id:
-            continue
-        if _titles_similar(title, lookup_title):
-            return True
-    return False
-
-
-def _filter_actionable_events(rows: list[Any], completion_lookup: dict[tuple[str, str], bool]) -> list[Any]:
-    if not rows:
-        return []
-    return [row for row in rows if not _is_completed_homework_event(row, completion_lookup)]
+        actionable.append(row)
+    return actionable
 
 
 def _parse_iso_timestamp(value: Any):
@@ -201,8 +170,16 @@ def _scheduled_digest_succeeded(user_id: int, dedupe_key: str) -> bool:
     )
 
 
-def _has_homework_events(rows: list[Any]) -> bool:
-    return any(str(_row_value(row, "event_type", "")).strip() == "homework" for row in rows or [])
+def _assignment_courses(*groups) -> frozenset[str]:
+    return frozenset(
+        str(event["course_id"])
+        for group in groups for event in group
+        if _needs_assignment_check(event) and _row_value(event, "course_id")
+    )
+
+
+def _needs_assignment_lookup(rows: list[Any]) -> bool:
+    return any(_needs_assignment_check(row) for row in rows or [])
 
 
 def _homework_payload(row: Any) -> dict[str, Any]:
@@ -364,7 +341,10 @@ def sync_grade_items(user_id: int, courses: dict[str, Any]) -> list[dict[str, An
     return changes
 
 
-def sync_user_snapshot(row: Any, logger, persist_failure: bool = True, *, portal_recovery: bool = False) -> tuple[list[dict[str, Any]], bool]:
+def sync_user_snapshot(
+    row: Any, logger, persist_failure: bool = True, *, assignment_courses: frozenset[str] = frozenset(),
+    portal_recovery: bool = False,
+) -> tuple[list[dict[str, Any]], bool]:
     account_row = get_e3_account_by_user_id(row["user_id"])
     if not account_row or not account_row["encrypted_password"]:
         return [], False
@@ -378,12 +358,20 @@ def sync_user_snapshot(row: Any, logger, persist_failure: bool = True, *, portal
             make_user_key(row["line_user_id"]),
             update_data=True,
             update_links=False,
+            assignment_courses=assignment_courses,
         )
         if portal_recovery and (
             not result.get("registered_course_ids") or not result.get("courses")
             or result["sync_status"]["state"] != "success"
         ):
             return [], False
+        if assignment_courses:
+            endpoints = result.get("sync_status", {}).get("last_run", {}).get("endpoints", [])
+            refreshed = {item["name"] for item in endpoints if item.get("status") == "updated"}
+            # Withdrawn courses must age out instead of blocking all later digests.
+            current = assignment_courses.intersection(result.get("registered_course_ids", assignment_courses))
+            if any(f"{cid}:assignments" not in refreshed for cid in current):
+                return [], False
         courses = result["courses"]
         calendar_events = result.get("calendar_events") or []
         events = extract_events_from_fetch_all(courses, calendar_events=calendar_events)
@@ -600,10 +588,18 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
 
         has_countdown_candidates = any(countdown_windows.values())
         needs_fresh_snapshot = digest_enabled or has_countdown_candidates or bool(new_homework_rows)
-        completion_lookup: dict[tuple[str, str], bool] = {}
+        sync_ok = True
         if needs_fresh_snapshot:
-            if not _recently_synced(row, now):
-                _, sync_ok = sync_user_snapshot(row, logger, persist_failure=False)
+            pending = [
+                event for hours, events in countdown_windows.items() for event in events
+                if not notification_succeeded(row["user_id"], "countdown_alert", f"{event['event_uid']}|{hours}h")
+            ]
+            # Account freshness does not imply that incremental sync fetched assignments.
+            assignment_courses = _assignment_courses(digest_events, outstanding_homeworks, new_homework_rows, pending)
+            if assignment_courses or not _recently_synced(row, now):
+                _, sync_ok = sync_user_snapshot(
+                    row, logger, persist_failure=False, assignment_courses=assignment_courses,
+                )
                 log_notification(
                     row["user_id"],
                     "pre_reminder_sync",
@@ -620,13 +616,18 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
                         )
                     new_homework_rows = _load_pending_new_homeworks(row["user_id"], start_iso, now)
             needs_homework_guard = (
-                _has_homework_events(digest_events)
+                _needs_assignment_lookup(digest_events)
                 or bool(outstanding_homeworks)
                 or bool(new_homework_rows)
-                or any(_has_homework_events(rows) for rows in countdown_windows.values())
+                or any(_needs_assignment_lookup(rows) for rows in countdown_windows.values())
             )
             if needs_homework_guard:
-                completion_lookup = _build_assignment_completion_lookup(str(row["line_user_id"]), logger)
+                completion_lookup = (
+                    _build_assignment_completion_lookup(str(row["line_user_id"]), logger) if sync_ok else None
+                )
+                if completion_lookup is None and (outstanding_homeworks or _needs_assignment_lookup(digest_events)):
+                    # Do not consume this digest slot until a retry can verify the assignments.
+                    digest_enabled = False
                 countdown_windows = {
                     hours_left: _filter_actionable_events(rows, completion_lookup)
                     for hours_left, rows in countdown_windows.items()
@@ -673,7 +674,7 @@ def process_due_reminders(push_fn, logger, target_predicate=None) -> None:
                     event_uid=event_row["event_uid"],
                 )
 
-        if not due_slot:
+        if not digest_enabled:
             continue
 
         dedupe_key = digest_key
@@ -799,13 +800,20 @@ def build_test_reminder_payloads(user_id: int) -> list[Any]:
         def exception(self, *args, **kwargs):
             return None
 
-    if user_key:
-        sync_user_snapshot({"user_id": user_id, "line_user_id": user_key}, _NullLogger(), persist_failure=False)
-
     now = taipei_now()
     start_iso = now.astimezone(timezone.utc).isoformat()
     end_iso = (now + timedelta(hours=DEFAULT_LOOKAHEAD_HOURS)).astimezone(timezone.utc).isoformat()
-    completion_lookup = _build_assignment_completion_lookup(user_key, _NullLogger())
+    courses = _assignment_courses(
+        get_events_due_between(user_id, start_iso, end_iso, limit=8),
+        get_active_homework_events(user_id, start_iso, limit=12),
+    )
+    _, synced = sync_user_snapshot(
+        {"user_id": user_id, "line_user_id": user_key}, _NullLogger(),
+        persist_failure=False, assignment_courses=courses,
+    )
+    completion_lookup = _build_assignment_completion_lookup(user_key, _NullLogger()) if synced else None
+    if completion_lookup is None:
+        return ["目前無法確認最新繳交狀態，請稍後再試。"]
     due_events = _filter_actionable_events(
         list(get_events_due_between(user_id, start_iso, end_iso, limit=8)),
         completion_lookup,

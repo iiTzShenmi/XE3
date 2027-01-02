@@ -64,6 +64,7 @@ def _homework_event(now, *, hours=72):
 def _patch_worker_basics(monkeypatch, now, row):
     monkeypatch.setattr(worker, "taipei_now", lambda: now)
     monkeypatch.setattr(worker, "list_reminder_targets", lambda: [row])
+    monkeypatch.setattr(worker, "sync_user_snapshot", lambda *a, **kw: ([], True))
     monkeypatch.setattr(worker, "process_periodic_syncs", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(worker, "process_due_upload_queue", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(worker, "notification_succeeded", lambda *_args, **_kwargs: False)
@@ -381,3 +382,147 @@ def test_first_sync_is_silent_baseline_then_new_events_become_eligible(monkeypat
     assert worker.sync_user_snapshot(row, _Logger()) == ([], True)
     assert worker.sync_user_snapshot(row, _Logger()) == ([], True)
     assert eligibility == [False, True]
+
+
+def _submitted_pair(title="期末報告"):
+    item = dict(title=title, category="submitted", due_time="2026/10/06 11:00")
+    courses = {"demo": {"_course_id": "1", "assignments": [item]}}
+    calendar = dict(title=title, course_id="1", source="calendar_upcoming",
+                    due_at="2026-10-06T03:00:00+00:00", event_id="42")
+    return courses, calendar
+
+
+def test_completed_assignment_cannot_return_as_exam_or_calendar():
+    for title in ("期末報告", "Final project", "Reading notes", "Homework"):
+        courses, calendar = _submitted_pair(title)
+        assert extract_events_from_fetch_all(courses, [calendar]) == []
+
+
+def test_calendar_match_requires_course_title_and_deadline():
+    courses, calendar = _submitted_pair()
+    for change in (dict(course_id="2"), dict(title="期末考試"),
+                   dict(due_at="2026-10-07T03:00:00+00:00")):
+        events = extract_events_from_fetch_all(courses, [{**calendar, **change}])
+        assert len(events) == 1 and events[0]["event_type"] == "exam"
+
+
+def test_open_final_assignment_has_one_homework_event():
+    courses, calendar = _submitted_pair()
+    courses["demo"]["assignments"][0]["category"] = "in_progress"
+    events = extract_events_from_fetch_all(courses, [calendar])
+    assert [e["event_type"] for e in events] == ["homework"]
+
+
+def test_cached_calendar_exam_is_filtered_at_dispatch(monkeypatch):
+    now = datetime(2026, 10, 6, 9, 0, tzinfo=TAIPEI_TZ)
+    courses, calendar = _submitted_pair()
+    cached = extract_events_from_fetch_all({}, [calendar])[0]
+    lookup = worker._build_assignment_completion_lookup
+    _patch_worker_basics(monkeypatch, now, _reminder_row(now))
+    monkeypatch.setattr(worker, "_build_assignment_completion_lookup", lookup)
+    monkeypatch.setattr(worker, "fetch_courses", lambda _: courses)
+    monkeypatch.setattr(worker, "get_events_due_between", lambda *a, **kw: [cached])
+    monkeypatch.setattr(worker, "log_notification", lambda *a, **kw: None)
+    pushes = []
+    worker.process_due_reminders(lambda _, p: pushes.append(p) or True, _Logger())
+    assert len(pushes) == 1 and "期末報告" not in pushes[0]
+    assert "目前沒有未繳作業" in pushes[0]
+
+
+def test_stale_failed_sync_does_not_consume_homework_digest(monkeypatch):
+    now = datetime(2026, 10, 6, 9, 0, tzinfo=TAIPEI_TZ)
+    _patch_worker_basics(monkeypatch, now, _reminder_row(now, fresh=False))
+    monkeypatch.setattr(worker, "get_events_due_between", lambda *a, **kw: [])
+    monkeypatch.setattr(worker, "get_active_homework_events", lambda *a, **kw: [_homework_event(now)])
+    outcomes = iter([False, True])
+    monkeypatch.setattr(worker, "sync_user_snapshot", lambda *a, **kw: ([], next(outcomes)))
+    monkeypatch.setattr(worker, "log_notification", lambda *a, **kw: None)
+    pushes = []
+    def push(_, p):
+        pushes.append(p)
+        return True
+    worker.process_due_reminders(push, _Logger())
+    assert pushes == []
+    worker.process_due_reminders(push, _Logger())
+    assert len(pushes) == 1 and "Homework 1" in pushes[0]
+
+
+def test_same_title_different_deadline_remains_open():
+    courses, calendar = _submitted_pair("Homework")
+    courses["demo"]["assignments"].append(
+        dict(title="Homework", category="in_progress", due_time="2026/10/07 11:00")
+    )
+    events = extract_events_from_fetch_all(courses, [calendar])
+    assert [e["due_at"] for e in events] == ["2026-10-07T03:00:00+00:00"]
+    assert worker._filter_actionable_events(events, worker.assignment_statuses(courses)) == events
+
+
+def test_calendar_and_direct_assignment_respect_completion_evidence():
+    for evidence in ({"submitted_files": [{}]}, {"is_completed": True}):
+        courses, calendar = _submitted_pair("Final assignment")
+        item = courses["demo"]["assignments"][0]
+        item.update(category="in_progress", **evidence)
+        assert not extract_events_from_fetch_all(courses, [calendar])
+
+
+def test_failed_lookup_defers_new_alert_without_retiring_it(monkeypatch):
+    now = datetime(2026, 10, 6, 10, 0, tzinfo=TAIPEI_TZ)
+    _patch_worker_basics(monkeypatch, now, _reminder_row(now))
+    monkeypatch.setattr(worker, "get_events_due_between", lambda *a, **kw: [])
+    monkeypatch.setattr(worker, "get_new_homework_candidates", lambda *a, **kw: [_homework_event(now)])
+    monkeypatch.setattr(worker, "_build_assignment_completion_lookup", lambda *a: None)
+    retired, pushes = [], []
+    monkeypatch.setattr(worker, "mark_new_homework_announced", lambda *a: retired.append(a))
+    monkeypatch.setattr(worker, "log_notification", lambda *a, **kw: None)
+    worker.process_due_reminders(lambda _, p: pushes.append(p) or True, _Logger())
+    assert not retired and not pushes
+
+
+def test_recent_account_still_refreshes_due_course_before_push(monkeypatch):
+    now = datetime(2026, 10, 6, 10, 0, tzinfo=TAIPEI_TZ)
+    _patch_worker_basics(monkeypatch, now, _reminder_row(now))
+    pending = [_homework_event(now)]
+    calls = []
+    def sync(*args, **kwargs):
+        calls.append(kwargs["assignment_courses"])
+        pending.clear()
+        return [], True
+    monkeypatch.setattr(worker, "sync_user_snapshot", sync)
+    monkeypatch.setattr(worker, "get_events_due_between", lambda *a, **kw: [])
+    monkeypatch.setattr(worker, "get_new_homework_candidates", lambda *a, **kw: pending)
+    monkeypatch.setattr(worker, "log_notification", lambda *a, **kw: None)
+    pushes = []
+    worker.process_due_reminders(lambda _, p: pushes.append(p) or True, _Logger())
+    assert calls == [{"course-1"}]
+    assert not pushes
+
+
+def test_failed_targeted_endpoint_cannot_confirm_old_cache(monkeypatch):
+    monkeypatch.setattr(worker, "get_e3_account_by_user_id", lambda _: dict(encrypted_password="a", e3_account="x"))
+    monkeypatch.setattr(worker, "decrypt_secret", lambda _: "fixture")
+    monkeypatch.setattr(worker, "has_cached_e3_events", lambda _: True)
+    def partial(*args, **kwargs):
+        assert kwargs["assignment_courses"] == {"1"}
+        return dict(courses={}, sync_status={"last_run": {"endpoints": [
+            {"name": "1:assignments", "status": "failed"},
+            {"name": "1:grades", "status": "updated"},
+        ]}})
+    monkeypatch.setattr(worker, "login_and_sync", partial)
+    result = worker.sync_user_snapshot(dict(user_id=1, line_user_id="fixture"), _Logger(),
+                                      persist_failure=False, assignment_courses={"1"})
+    assert result == ([], False)
+
+
+def test_manual_reminder_does_not_present_stale_work_as_current(monkeypatch):
+    now = datetime(2026, 10, 6, 9, 0, tzinfo=TAIPEI_TZ)
+    monkeypatch.setattr(worker, "get_line_user_id_by_user_id", lambda _: "fixture")
+    monkeypatch.setattr(worker, "get_events_due_between", lambda *a, **kw: [])
+    monkeypatch.setattr(worker, "get_active_homework_events", lambda *a, **kw: [_homework_event(now)])
+    calls = []
+    def fail(*args, **kwargs):
+        calls.append(kwargs["assignment_courses"])
+        return [], False
+    monkeypatch.setattr(worker, "sync_user_snapshot", fail)
+    payloads = worker.build_test_reminder_payloads(1)
+    assert calls == [{"course-1"}]
+    assert len(payloads) == 1 and "無法確認" in payloads[0]

@@ -84,7 +84,7 @@ def _write_run_report(run_type, started_at, endpoint_results):
     return report
 
 
-def __update_course_data(session=None, cookies=None, force=False):
+def __update_course_data(session=None, cookies=None, force=False, assignment_courses=()):
     """Update course data only (news, assignments, grades) - no file downloads."""
     cookies = cookies or load_cookies()
     if not cookies:
@@ -118,7 +118,8 @@ def __update_course_data(session=None, cookies=None, force=False):
             ("course_outline", os.path.join(folder, "course_outline.json"), static, lambda: fetch_course_outline(cid, cname, session, cookies)),
         ]
         for name, output_path, interval, fetch_fn in specs:
-            result = _run_fetch(f"{cid}:{name}", output_path, interval, fetch_fn, force=force)
+            refresh = name == "assignments" and str(cid) in assignment_courses
+            result = _run_fetch(f"{cid}:{name}", output_path, interval, fetch_fn, force=force or refresh)
             endpoint_results.append(result)
             if result["status"] == "failed":
                 print(f"[!] {name} failed for {cid}: {result.get('error')}")
