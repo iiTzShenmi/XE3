@@ -85,6 +85,7 @@ from .reminder.payloads import (
 from .services.grade_calculator import calculate_grade_target
 from .data.file_proxy import build_proxy_url
 from .services.secrets import decrypt_secret, encrypt_secret
+from .scraper.get_course import headless_portal
 
 
 ASYNC_ACTIONS = {"login", "relogin", "重新登入"}
@@ -106,6 +107,10 @@ EVENT_TYPE_ALIASES = {
 def _format_e3_error(exc: Exception) -> str:
     message = str(exc).strip()
     lowered = message.lower()
+    if isinstance(exc, headless_portal.VerificationRequired):
+        return "⚠️ NYCU Portal 要求額外驗證，已停止登入。請勿在 Discord 傳送驗證碼。"
+    if "portal returned no current courses" in lowered:
+        return "⚠️ E3 未傳回本學期課程，請確認學期設定及 E3 首頁。"
     if "portal renewal required" in lowered:
         return "⚠️ E3 Portal 工作階段已失效。請由 Vault 帳號持有人透過 SSH X11 執行 ~/xe3/scripts/vault-portal。"
     if "e3 sign-in incomplete" in lowered:
@@ -2292,6 +2297,9 @@ def _store_last_event_index(line_user_id, ordered_groups):
     _LAST_EVENT_INDEX[line_user_id] = mapping
 
 
+_REMINDER_SWITCH_NOTE = "關閉提醒會暫停所有自動提醒（含成績通知），背景同步照常，個別設定會保留。"
+
+
 def _format_reminder_summary(enabled, schedule, timezone_name="Asia/Taipei", countdown_hours=None, muted=None):
     schedule_text = ", ".join(schedule) if schedule else "未設定"
     countdown = DEFAULT_COUNTDOWN_HOURS if countdown_hours is None else countdown_hours
@@ -2304,7 +2312,7 @@ def _format_reminder_summary(enabled, schedule, timezone_name="Asia/Taipei", cou
         f"🕘 時段：{schedule_text}\n"
         f"⏳ 截止倒數：{format_countdown_hours(countdown)}\n"
         f"🔔 通知類型：{format_notification_types(notify_types)}\n"
-        "ℹ️ 成績公布通知不受上面的提醒開關影響，只看通知類型。\n"
+        f"ℹ️ {_REMINDER_SWITCH_NOTE}\n"
         "▶️ 可先按 Test Reminder 看實際訊息內容。"
     )
 
@@ -2466,7 +2474,7 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text, countdown_hours=N
                             },
                             {
                                 "type": "text",
-                                "text": "📦 每天會先用本地快取整理，再在時段內送出提醒。",
+                                "text": _REMINDER_SWITCH_NOTE,
                                 "size": "xs",
                                 "wrap": True,
                                 "color": "#475569",
@@ -3531,16 +3539,35 @@ def _login(action, logger, line_user_id):
 
     account = tokens[1].strip()
     password = tokens[2].strip()
+    return _link_account(user_id, line_user_id, account, password, logger)
 
+
+def run_discord_login(account: str, password: str, logger: Logger, user_key: str) -> str:
+    """Keep modal fields separate from chat commands, including password whitespace."""
+    init_db()
+    user_id, err = _require_line_user(user_key)
+    if err:
+        return err
+    return _link_account(user_id, user_key, account, password, logger, portal=True)
+
+
+def _link_account(user_id, line_user_id, account, password, logger, *, portal=False):
     try:
+        encrypted = encrypt_secret(password)
+        cookies = headless_portal.sign_in(account, password) if portal else None
         result = login_and_sync(
             account,
-            password,
+            "" if portal else password,
             make_user_key(line_user_id),
             update_data=True,
             update_links=True,
             force_full=True,
+            portal_cookies=cookies,
         )
+        if portal and result["sync_status"]["state"] == "partial":
+            # Keep the existing event and grade snapshot until a complete refresh.
+            upsert_e3_account(user_id, account, encrypted, status="ok", error=None)
+            return "⚠️ E3 登入成功，部分資料同步失敗。請用 `/e3 status` 查看詳情。"
         courses = result["courses"]
         calendar_events = result.get("calendar_events") or []
         preview = result["home_preview"]
@@ -3549,7 +3576,7 @@ def _login(action, logger, line_user_id):
             preview["_user_key"] = line_user_id
         events = _sync_events_for_user(user_id, courses, calendar_events=calendar_events)
         grade_changes = sync_grade_items(user_id, courses)
-        upsert_e3_account(user_id, account, encrypt_secret(password), status="ok", error=None)
+        upsert_e3_account(user_id, account, encrypted, status="ok", error=None)
         if _is_discord_user_key(line_user_id):
             reply = (
                 "✅ **E3 登入成功，資料已同步。**\n"
@@ -3569,6 +3596,10 @@ def _login(action, logger, line_user_id):
             reply += "\n" + grade_summary
         return reply
     except Exception as exc:
+        if portal:
+            # A rejected modal must not disable reminders or replace the linked account.
+            logger.error("discord_portal_login_failed type=%s", type(exc).__name__)
+            return _format_e3_error(exc)
         logger.error("e3_login_failed error=%s", exc)
         upsert_e3_account(user_id, account, encrypt_secret(password), status="error", error=str(exc))
         return _format_e3_error(exc)
@@ -3628,6 +3659,8 @@ def _relogin(logger, line_user_id):
     except Exception as exc:
         logger.error("e3_relogin_failed error=%s", exc)
         update_login_state(user_id, "error", str(exc))
+        if _is_discord_user_key(line_user_id) and "Portal renewal required" in str(exc):
+            return "⚠️ NYCU Portal 工作階段已失效，請用 `/e3 login` 重新登入。"
         if "Exceeded 30 redirects" in str(exc) or "Portal renewal required" in str(exc):
             return _format_e3_error(exc)
         return f"⚠️ XE3 couldn't refresh your E3 session.\nPlease sign in again with {_discord_command_hint('e3 login <帳號> <密碼>', line_user_id)}." if _is_discord_user_key(line_user_id) else "E3 重新登入失敗，請重新輸入 `e3 login <帳號> <密碼>`。"

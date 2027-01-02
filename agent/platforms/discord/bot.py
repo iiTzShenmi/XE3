@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from agent.core.config import discord_attachment_max_bytes, discord_bot_token, discord_command_prefix, discord_guild_id, discord_notify_user_id, public_base_url
-from agent.features.e3.handler import handle_e3_command, run_e3_async_command
+from agent.features.e3.handler import handle_e3_command, run_discord_login, run_e3_async_command
 from agent.features.e3.data.db import get_discord_delivery_target, get_user_id, init_db, upsert_discord_delivery_target
 from agent.features.e3.reminder.api import build_test_reminder_payloads, refresh_all_saved_accounts, start_reminder_worker
 from agent.features.e3.services.upload import (
@@ -230,9 +230,12 @@ async def _run_test_reminder_from_view(interaction: discord.Interaction, bot: co
 
 
 async def _run_login_modal_submit(interaction: discord.Interaction, bot: commands.Bot, account: str, password: str) -> None:
+    await interaction.response.defer(thinking=True, ephemeral=True)
     await _remember_interaction_target(interaction)
-    await interaction.response.defer(thinking=True)
-    await _execute_e3_payload(interaction, f"login {account} {password}", interaction.user.id, bot=bot)
+    user_id = interaction.user.id
+    async with E3_EXECUTION_SEMAPHORE:
+        payload = await asyncio.to_thread(run_discord_login, account, password, logger, _platform_user_key(user_id))
+    await _send_payload(interaction, payload, bot=bot, user_id=user_id, ephemeral=True)
 
 
 def _view_callbacks(bot: commands.Bot) -> DiscordViewCallbacks:

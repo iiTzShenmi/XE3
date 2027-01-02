@@ -440,6 +440,8 @@ def login_and_sync(
     update_links: bool = False,
     force_full: bool = False,
     assignment_courses: frozenset[str] = frozenset(),
+    *,
+    portal_cookies: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     paths = _runtime_paths_for_user(user_key)
     started_at = utc_now_iso()
@@ -461,6 +463,7 @@ def login_and_sync(
                         update_links=update_links,
                         force_full=force_full,
                         assignment_courses=assignment_courses,
+                        portal_cookies=portal_cookies,
                     )
                     if scraped_courses is None:
                         raise RuntimeError("E3 authentication or dashboard fetch failed")

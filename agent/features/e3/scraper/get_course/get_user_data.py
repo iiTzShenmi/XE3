@@ -1,15 +1,16 @@
 import os
 import json
+import tempfile
 from urllib.parse import urlsplit
 
 import requests
 from bs4 import BeautifulSoup
-from selenium.common.exceptions import NoSuchWindowException, TimeoutException, WebDriverException
+from selenium.common.exceptions import NoSuchWindowException, StaleElementReferenceException, TimeoutException, WebDriverException
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
-from .extract_course import extract_course
+from .extract_course import extract_course, parse_courses
 from .. import config
 from ..http import build_session
 from ..utils import save_json
@@ -55,7 +56,7 @@ def _browser_ready(driver):
     return False
 
 
-def _portal_ready(driver):
+def _portal_ready(driver, *, check_tab=None):
     # Portal may open E3 in a separate tab. Leave the verified tab selected.
     handles = driver.window_handles
     try:
@@ -66,9 +67,11 @@ def _portal_ready(driver):
         try:
             if handle != original or len(handles) > 1:
                 driver.switch_to.window(handle)
+            if check_tab:
+                check_tab(driver)
             if _browser_ready(driver):
                 return True
-        except NoSuchWindowException:
+        except (NoSuchWindowException, StaleElementReferenceException):
             continue
     if original and len(handles) > 1:
         try:
@@ -186,7 +189,38 @@ def ensure_authenticated_session(account, password):
     return session, cookies
 
 
-def get_user_data(account, password, update_data=True, update_links=False, force_full=False, assignment_courses=()):
+def _accept_portal_login(cookies):
+    """Verify only the newly submitted session, under the user's workspace lock."""
+    if not cookies:
+        raise E3LoginError("E3 sign-in incomplete. No session cookies received.")
+    with build_authenticated_session(cookies) as session:
+        try:
+            response = session.get(config.E3_MY_URL, timeout=15, allow_redirects=False)
+        except requests.RequestException:
+            raise E3LoginError("E3 sign-in incomplete. Dashboard unavailable.") from None
+        if response.status_code != 200 or not _is_dashboard(response.url, response.text):
+            raise E3LoginError("E3 sign-in incomplete. No authenticated dashboard returned.")
+        courses = parse_courses(response.text, config.current_semester_filter())
+        if not courses:
+            raise E3LoginError("Portal returned no current courses. Check semester and dashboard layout.")
+        cookies = session.cookies.get_dict()
+
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=config.BASE_DIR, delete=False) as page:
+        try:
+            page.write(response.text)
+            page.flush()
+            save_json(os.path.join(config.BASE_DIR, ".portal-session"), {"provider": "nycu"})
+            save_json(COOKIE_FILE, cookies)
+            save_json(config.COURSES_FILE, courses)
+            os.replace(page.name, config.E3_MY_HTML)
+        finally:
+            if os.path.exists(page.name):
+                os.unlink(page.name)
+    return build_authenticated_session(cookies), cookies, courses
+
+
+def get_user_data(account, password, update_data=True, update_links=False, force_full=False, assignment_courses=(),
+                  *, portal_cookies=None):
     """
     Fetch dashboard page and extract course list.
     Returns: dict {course_id: course_name} or {}
@@ -195,9 +229,13 @@ def get_user_data(account, password, update_data=True, update_links=False, force
         update_data: If True, update course data (news, assignments, grades)
         update_links: If True, update file links database
     """
-    session, cookies = ensure_authenticated_session(account, password)
+    if portal_cookies is not None:
+        session, cookies, courses = _accept_portal_login(portal_cookies)
+    else:
+        session, cookies = ensure_authenticated_session(account, password)
+        if session:
+            courses = extract_course()
     if session:
-        courses = extract_course()
         reports = []
         if update_data:
             try:
