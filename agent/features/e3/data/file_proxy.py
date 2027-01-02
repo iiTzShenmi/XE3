@@ -45,18 +45,18 @@ class FileProxyError(Exception):
 
 class FileProxyTokenExpired(FileProxyError):
     title = "連結已過期"
-    message = "這個下載連結已過期，請回到 LINE 重新點一次檔案。"
+    message = "這個下載連結已過期，請回到 Discord 重新點一次檔案。"
 
 
 class FileProxyTokenUsed(FileProxyError):
     title = "連結已使用"
-    message = "這個下載連結已經使用過，請回到 LINE 重新開啟檔案。"
+    message = "這個下載連結已經使用過，請回到 Discord 重新開啟檔案。"
 
 
 class FileProxySessionExpired(FileProxyError):
     status_code = 401
     title = "E3 Session 已過期"
-    message = "目前的 E3 登入已失效，請先回到 LINE 輸入 e3 relogin。"
+    message = "目前的 E3 登入已失效，請先回到 Discord 用 /e3 login 重新登入。"
 
 
 class FileProxyTooLarge(FileProxyError):
@@ -67,7 +67,7 @@ class FileProxyTooLarge(FileProxyError):
 
 class FileProxyInvalidToken(FileProxyError):
     title = "連結無效"
-    message = "這個下載連結無效，請回到 LINE 重新操作。"
+    message = "這個下載連結無效，請回到 Discord 重新操作。"
 
 
 def _now():
@@ -203,11 +203,11 @@ def _runtime_cookie_file(line_user_id):
 def _load_cookie_dict(line_user_id):
     cookie_file = _runtime_cookie_file(line_user_id)
     if not cookie_file.exists():
-        raise FileProxySessionExpired("找不到 E3 session，請先回到 LINE 執行 e3 relogin。")
+        raise FileProxySessionExpired("找不到 E3 session，請先回到 Discord 用 /e3 login 重新登入。")
     with cookie_file.open("r", encoding="utf-8") as handle:
         data = json.load(handle)
     if not isinstance(data, dict):
-        raise FileProxySessionExpired("E3 session 格式異常，請先回到 LINE 執行 e3 relogin。")
+        raise FileProxySessionExpired("E3 session 格式異常，請先回到 Discord 用 /e3 login 重新登入。")
     return {str(k): str(v) for k, v in data.items() if v}
 
 
@@ -284,7 +284,7 @@ def prepare_proxy_download(token):
     final_url = response.url
     if not _is_allowed_e3_url(final_url):
         response.close()
-        raise FileProxySessionExpired("E3 導向了非預期頁面，登入可能已過期，請先回到 LINE 執行 e3 relogin。")
+        raise FileProxySessionExpired("E3 導向了非預期頁面，登入可能已過期，請先回到 Discord 用 /e3 login 重新登入。")
 
     content_length = response.headers.get("Content-Length")
     if content_length:

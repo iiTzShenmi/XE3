@@ -1,6 +1,6 @@
 # XE3
 
-XE3 brings NYCU E3 courses, deadlines, announcements and grades to Discord and LINE. It reads authenticated E3 pages, saves a separate cache for each user and builds a timeline for reminders.
+XE3 brings NYCU E3 courses, deadlines, announcements and grades to Discord. It reads authenticated E3 pages, saves a separate cache for each user and builds a timeline for reminders.
 
 **[Follow an assignment from HTML to JSON](docs/E3_SCRAPING.md)** using synthetic examples. Start with [course discovery](agent/features/e3/scraper/get_course/extract_course.py), then read the [assignment parser](agent/features/e3/scraper/fetch_data/__fetch_assignments.py) and the [cache reader](agent/features/e3/services/client.py).
 
@@ -37,10 +37,9 @@ Create a private `.env` at the repository root. Set only the values needed for y
 
 | Setting | Purpose |
 | --- | --- |
-| `E3_ENCRYPTION_KEY` | Stable, private secret for stored credentials. Keep the existing key on upgrades. |
+| `E3_ENCRYPTION_KEY` | Stable, private secret for stored credentials. Keep the existing key on upgrades. Deployments that never set it or `FILE_PROXY_SECRET` still fall back to an old `LINE_CHANNEL_SECRET`; keep that value until both are set. |
 | `DISCORD_BOT_TOKEN` | Discord bot authentication |
 | `DISCORD_NOTIFY_USER_ID` | Discord owner ID for the Vault helper |
-| `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN` | LINE webhook and replies |
 | `FILE_PROXY_SECRET`, `PUBLIC_BASE_URL` | Signed file links and the public HTTPS base URL |
 
 Start one entry point from the repository root. Skip this step if a service manager already runs that process.
@@ -48,7 +47,7 @@ Start one entry point from the repository root. Skip this step if a service mana
 | Process | Command |
 | --- | --- |
 | Discord | `python -m apps.discord.main` |
-| LINE web app | `python -m apps.web.main` |
+| Web service for signed file links | `python -m apps.web.main` |
 
 Keep credentials, verification codes, cookies, HAR captures and the `data/` directory private. Never paste passwords into chat. Only use a bot deployment you trust with your account.
 
@@ -64,7 +63,7 @@ Keep credentials, verification codes, cookies, HAR captures and the `data/` dire
 | `/e3 today`, `/e3 week`, `/e3 timeline` | View deadlines and events |
 | `/e3 remind` | Review or change reminder settings |
 
-See the [Discord command registrations](agent/platforms/discord/bot.py) for options and the [LINE adapter](agent/platforms/line/app.py) for webhook handling.
+See the [Discord command registrations](agent/platforms/discord/bot.py) for options and the [web service](agent/platforms/web/app.py) for file links.
 
 ## Offline tests
 

@@ -5,7 +5,7 @@ import logging
 from agent.features.e3 import handler
 from agent.features.e3.data.file_proxy import attachment_content_disposition
 from agent.platforms.discord.payload_sender import MAX_SELECT_OPTIONS, with_back_entry
-from agent.platforms.line import app as line_app
+from agent.platforms.web import app as web_app
 
 
 def test_course_list_does_not_stop_after_ten(monkeypatch):
@@ -55,9 +55,17 @@ def test_unicode_download_filename_uses_ascii_fallback_and_utf8_value():
 
 
 def test_file_proxy_os_error_returns_502_instead_of_500(monkeypatch):
-    monkeypatch.setattr(line_app, "prepare_proxy_download", lambda _token: (_ for _ in ()).throw(OSError("missing CA")))
+    monkeypatch.setattr(web_app, "prepare_proxy_download", lambda _token: (_ for _ in ()).throw(OSError("missing CA")))
 
-    response = line_app.app.test_client().get("/e3/file/test-token")
+    response = web_app.app.test_client().get("/e3/file/test-token")
 
     assert response.status_code == 502
     assert "E3 下載失敗" in response.get_data(as_text=True)
+
+
+def test_web_service_keeps_file_links_and_health_check_without_line():
+    client = web_app.app.test_client()
+    assert client.get("/healthz").status_code == 200
+    routes = {rule.rule for rule in web_app.app.url_map.iter_rules()}
+    assert "/e3/file/<token>" in routes
+    assert "/callback" not in routes

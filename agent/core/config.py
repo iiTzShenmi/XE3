@@ -8,6 +8,10 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / ".env"
+# Deployments from the LINE era may have used the LINE channel secret as the encryption and
+# file-link secret. It is still read as a last resort so stored credentials keep working;
+# once E3_ENCRYPTION_KEY and FILE_PROXY_SECRET are set, it is no longer needed.
+LEGACY_SECRET_ENV = "LINE_CHANNEL_SECRET"
 
 load_dotenv(ENV_FILE)
 
@@ -73,16 +77,8 @@ def e3_root():
     return Path(os.getenv("E3_ROOT", str(default_root))).expanduser()
 
 
-def line_channel_secret():
-    return os.getenv("LINE_CHANNEL_SECRET", "").strip()
-
-
-def line_channel_access_token():
-    return os.getenv("LINE_CHANNEL_ACCESS_TOKEN", "").strip()
-
-
-def line_notify_user_id():
-    return os.getenv("LINE_NOTIFY_USER_ID", "").strip()
+def _legacy_secret():
+    return os.getenv(LEGACY_SECRET_ENV, "").strip()
 
 
 def discord_bot_token():
@@ -121,7 +117,7 @@ def e3_encryption_key() -> bytes:
     secret = (
         os.getenv("E3_ENCRYPTION_KEY", "").strip()
         or os.getenv("FILE_PROXY_SECRET", "").strip()
-        or line_channel_secret()
+        or _legacy_secret()
     )
     if not secret:
         raise RuntimeError("Missing E3_ENCRYPTION_KEY/FILE_PROXY_SECRET for E3 secret encryption.")
@@ -148,7 +144,7 @@ def file_proxy_secret():
     custom = os.getenv("FILE_PROXY_SECRET", "").strip()
     if custom:
         return custom
-    return line_channel_secret()
+    return _legacy_secret()
 
 
 def auto_reload_enabled():
