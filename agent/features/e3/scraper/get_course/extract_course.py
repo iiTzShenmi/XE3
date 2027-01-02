@@ -16,9 +16,25 @@ def extract_course():
         print(f"[!] Error reading HTML file: {e}")
         return {}
 
+    semester_filter = config.current_semester_filter()
+    courses = parse_courses(html, semester_filter)
+    if not courses and os.path.isfile(os.path.join(config.BASE_DIR, ".portal-session")):
+        raise RuntimeError("Portal returned no current courses. Check semester and dashboard layout.")
+
+    # save as JSON
+    try:
+        save_json(config.COURSES_FILE, courses)
+        print(f"[+] Success, found {len(courses)} courses for {semester_filter}")
+    except Exception as e:
+        print(f"[!] Error saving courses file: {e}")
+
+    return courses
+
+
+def parse_courses(html, semester_filter):
+    """Read the current enrollment without replacing the saved index."""
     soup = BeautifulSoup(html, "html.parser")
     courses = {}
-    semester_filter = config.current_semester_filter()
 
     # find div
     for div in soup.find_all("div", class_="layer2_right_current_course_stu_link"):
@@ -34,15 +50,5 @@ def extract_course():
                 # Apply semester filter if configured
                 if semester_filter in text:
                     courses[course_id] = safe_name(text)
-
-    if not courses and os.path.isfile(os.path.join(config.BASE_DIR, ".portal-session")):
-        raise RuntimeError("Portal returned no current courses. Check semester and dashboard layout.")
-
-    # save as JSON
-    try:
-        save_json(config.COURSES_FILE, courses)
-        print(f"[+] Success, found {len(courses)} courses for {semester_filter}")
-    except Exception as e:
-        print(f"[!] Error saving courses file: {e}")
 
     return courses

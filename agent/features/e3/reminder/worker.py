@@ -24,6 +24,7 @@ from ..data.db import (
     get_grade_items,
     get_muted_notifications_json,
     get_new_homework_candidates,
+    get_reminder_prefs_by_line_user_id,
     has_cached_e3_events,
     has_cached_homework_identity,
     get_line_user_id_by_user_id,
@@ -477,42 +478,20 @@ def _sync_rows_bounded(rows: list[Any], logger) -> list[dict[str, Any]]:
 def _push_grade_changes(result: dict[str, Any], push_fn, logger) -> None:
     user_id = int(result["user_id"])
     user_key = str(result["user_key"])
-    # Grade notifications follow only their own switch, not the reminder on/off switch.
-    if not notification_enabled({"muted_notifications_json": get_muted_notifications_json(user_id)}, "grade"):
-        return
     for change in result.get("grade_changes") or []:
         change_key = f"{change['course_id']}|{change['item_name']}|{change['score']}"
         if notification_succeeded(user_id, "grade_posted", change_key):
             continue
+        # Preferences may change during sync or between two sends.
+        prefs = get_reminder_prefs_by_line_user_id(user_key)
+        if not prefs or prefs["user_id"] != user_id or not prefs["enabled"]:
+            return
+        if not notification_enabled(prefs, "grade"):
+            return
         push_ok = push_fn(user_key, format_grade_payload(change))
         log_notification(user_id, "grade_posted", "sent" if push_ok else "failed", details=change_key)
         if not push_ok:
             logger.error("e3_grade_push_failed user=%s item=%s", user_key, change.get("item_name"))
-
-
-def maybe_periodic_sync(row: Any, now, push_fn, logger) -> None:
-    interval_minutes = e3_sync_interval_minutes()
-    if interval_minutes <= 0 or _recently_synced(row, now, minutes=interval_minutes):
-        return
-
-    bucket = int(now.timestamp() // (interval_minutes * 60))
-    dedupe_key = f"{interval_minutes}m:{bucket}"
-    if notification_sent(row["user_id"], "periodic_sync", dedupe_key):
-        return
-
-    grade_changes, ok = sync_user_snapshot(row, logger)
-    log_notification(row["user_id"], "periodic_sync", "sent" if ok else "failed", details=dedupe_key)
-    if not ok:
-        return
-
-    if not notification_enabled(row, "grade"):
-        return
-    for change in grade_changes:
-        change_key = f"{change['course_id']}|{change['item_name']}|{change['score']}"
-        if notification_succeeded(row["user_id"], "grade_posted", change_key):
-            continue
-        push_ok = push_fn(row["line_user_id"], format_grade_payload(change))
-        log_notification(row["user_id"], "grade_posted", "sent" if push_ok else "failed", details=change_key)
 
 
 def process_periodic_syncs(now, push_fn, logger, target_predicate=None) -> None:

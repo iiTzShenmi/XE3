@@ -12,49 +12,12 @@ from ..utils import save_json, ensure_course_folder, safe_name
 from .. import config
 
 
-EXAM_KEYWORDS = [
-    "exam",
-    "midterm",
-    "final",
-    "quiz",
-    "期中",
-    "期末",
-    "考試",
-    "測驗",
-]
-
-
 def _clean_text(text):
     return re.sub(r"\s+", " ", str(text or "").strip())
 
 
-def _extract_exam_candidates(text, source):
-    cleaned = _clean_text(text)
-    lowered = cleaned.lower()
-    if not cleaned or not any(keyword in lowered for keyword in EXAM_KEYWORDS):
-        return []
-
-    date_patterns = [
-        r"\d{4}[/-]\d{1,2}[/-]\d{1,2}(?:\s+\d{1,2}:\d{2})?",
-        r"\d{4}年\d{1,2}月\d{1,2}日(?:\s*\d{1,2}[:：]\d{2})?",
-        r"\d{1,2}[/-]\d{1,2}(?:\s+\d{1,2}:\d{2})?",
-    ]
-    date_hits = []
-    for pattern in date_patterns:
-        date_hits.extend(re.findall(pattern, cleaned))
-
-    return [
-        {
-            "source": source,
-            "text": cleaned[:300],
-            "date_mentions": list(dict.fromkeys(date_hits))[:5],
-        }
-    ]
-
-
 def _collect_outline_sections(main_content):
     sections = []
-    exam_candidates = []
     for heading in main_content.select("h2, h3, h4, .sectionname, .activity-header"):
         title = _clean_text(heading.get_text(" ", strip=True))
         if not title:
@@ -73,8 +36,7 @@ def _collect_outline_sections(main_content):
                 body_text = parent_text[:1200]
         if title or body_text:
             sections.append({"title": title, "text": body_text})
-            exam_candidates.extend(_extract_exam_candidates(f"{title} {body_text}", f"section:{title or 'untitled'}"))
-    return sections, exam_candidates
+    return sections
 
 
 def _extract_activity_meta(item, page_url):
@@ -157,7 +119,6 @@ def fetch_course_outline(course_id, course_name, session, cookies):
         return False
     
     activities = []
-    exam_candidates = []
     sections = []
 
     section_nodes = main_content.select("li[id^='section-'], .course-section, .section.main")
@@ -175,7 +136,6 @@ def fetch_course_outline(course_id, course_name, session, cookies):
             "summary": section_summary,
             "activities": [],
         }
-        exam_candidates.extend(_extract_exam_candidates(f"{section_title} {section_summary}", f"course_section:{section_id or section_title}"))
 
         for item in section.find_all("li", class_=lambda x: x and "activity" in " ".join(x).lower()):
             activity_data = _extract_activity_meta(item, resp.url)
@@ -183,15 +143,13 @@ def fetch_course_outline(course_id, course_name, session, cookies):
                 continue
             activity_data["section_id"] = section_id
             activity_data["section_title"] = section_title
-            exam_candidates.extend(_extract_exam_candidates(f"{activity_data.get('name', '')} {activity_data.get('description', '')}", f"activity:{activity_data.get('module_id') or activity_data.get('instance_id') or activity_data.get('name')}"))
             section_payload["activities"].append(activity_data)
             activities.append(activity_data)
 
         if section_payload["activities"] or section_summary:
             sections.append(section_payload)
 
-    outline_sections, section_exam_candidates = _collect_outline_sections(main_content)
-    exam_candidates.extend(section_exam_candidates)
+    outline_sections = _collect_outline_sections(main_content)
     page_text = _clean_text(main_content.get_text(" ", strip=True))[:4000]
     
     payload = {
@@ -202,7 +160,6 @@ def fetch_course_outline(course_id, course_name, session, cookies):
         "total_activities": len(activities),
         "sections": sections,
         "outline_sections": outline_sections,
-        "exam_candidates": exam_candidates,
         "page_text": page_text,
     }
     save_json(outline_file, payload)

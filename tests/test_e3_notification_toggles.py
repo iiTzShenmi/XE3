@@ -208,13 +208,74 @@ def _grade_result():
 
 
 @pytest.mark.parametrize(("muted_json", "expected_pushes"), [(None, 1), ('["grade"]', 0), ('["new_homework"]', 1)])
-def test_grade_push_follows_grade_switch(monkeypatch, muted_json, expected_pushes):
-    monkeypatch.setattr(worker, "get_muted_notifications_json", lambda _user_id: muted_json)
+def test_grade_push_follows_grade_switch(temp_db, monkeypatch, muted_json, expected_pushes):
+    uid = db.upsert_user("discord:123")
+    db.update_muted_notifications(uid, json.loads(muted_json or "[]"))
     monkeypatch.setattr(worker, "notification_succeeded", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(worker, "log_notification", lambda *_args, **_kwargs: None)
     pushed = []
-    worker._push_grade_changes(_grade_result(), lambda _user, payload: pushed.append(payload) or True, _Logger())
+    result = dict(_grade_result(), user_id=uid)
+    worker._push_grade_changes(result, lambda _user, payload: pushed.append(payload) or True, _Logger())
     assert len(pushed) == expected_pushes
+
+
+def test_master_switch_keeps_sync_and_restores_preferences(temp_db, monkeypatch):
+    key = "discord:123"
+    uid = db.upsert_user(key)
+    db.upsert_e3_account(uid, "demo", "fixture")
+    db.update_reminder_schedule(uid, ["08:30"])
+    db.update_reminder_countdown(uid, [6, 1])
+    db.update_muted_notifications(uid, ["syllabus_exam"])
+    before = db.get_reminder_prefs(uid)
+    synced, pushed = [], []
+    grade = _grade_result()["grade_changes"][0]
+    monkeypatch.setattr(worker, "extract_grade_items", lambda _: [grade])
+
+    def sync(rows, logger):
+        assert [row["user_id"] for row in rows] == [uid]
+        synced.append(uid)
+        changes = worker.sync_grade_items(uid, {})
+        return [dict(user_id=uid, user_key=key, ok=True, grade_changes=changes)]
+
+    def push(user, payload):
+        pushed.append(user)
+        return True
+
+    monkeypatch.setattr(worker, "_sync_rows_bounded", sync)
+    monkeypatch.setattr(worker, "e3_sync_interval_minutes", lambda: 15)
+    now = datetime.now(TAIPEI_TZ) + timedelta(hours=1)
+    handler._handle_remind(["remind", "off"], key)
+    assert list(db.list_reminder_targets()) == []
+    worker.process_periodic_syncs(now, push, _Logger())
+    assert synced == [uid] and pushed == []
+    assert db.get_grade_items(uid)[0]["score"] == "90"
+    assert not db.notification_succeeded(uid, "grade_posted", "c1|Quiz 1|90")
+
+    handler._handle_remind(["remind", "on"], key)
+    after = db.get_reminder_prefs(uid)
+    for field in ("enabled", "schedule_json", "countdown_json", "muted_notifications_json"):
+        assert after[field] == before[field]
+    worker.process_periodic_syncs(now + timedelta(hours=1), push, _Logger())
+    assert synced == [uid, uid] and pushed == []  # No replay of the muted grade.
+    grade["score"] = "95"
+    worker.process_periodic_syncs(now + timedelta(hours=2), push, _Logger())
+    assert pushed == [key]
+
+
+def test_master_switch_checked_between_grade_pushes(temp_db):
+    uid = db.upsert_user("discord:123")
+    db.update_reminder_enabled(uid, True)
+    result = dict(_grade_result(), user_id=uid)
+    result["grade_changes"].append(dict(result["grade_changes"][0], item_name="Quiz 2"))
+    pushed = []
+
+    def push(user, payload):
+        pushed.append(user)
+        db.update_reminder_enabled(uid, False)
+        return True
+
+    worker._push_grade_changes(result, push, _Logger())
+    assert pushed == ["discord:123"]
 
 
 def test_notify_command_for_types():

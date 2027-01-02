@@ -531,3 +531,17 @@
 ## 2027-01-02 — Restore missing reminder preferences
 
 Successful login and Portal recovery now create missing reminder settings in the same transaction as the account update. Existing schedules, time zones and disabled settings remain unchanged.
+
+## 2027-01-02 — Headless NYCU Portal login on Discord
+
+- Discord `/e3 login` submits once in a fresh headless browser and replies privately. Interactive verification stops the attempt.
+- Verify the E3 dashboard in the browser and over HTTP and check current courses before replacing a session. A rejected sign-in preserves the linked account.
+- Keep scheduled checks and `/e3 relogin` on the existing session path. Report partial course updates separately.
+
+## 2027-01-02 — Configurable reminders and syllabus exam detection (PR #1)
+
+- Default deadline alerts now arrive 24 and 2 hours before the deadline. Use `/e3 remind before` to customize them and `/e3 remind type` to select notification types.
+- Turning reminders off also silences grade alerts. Background sync continues and individual preferences are preserved.
+- Distinguish exam dates from review sessions and keep exams that share a date with a report.
+- Keep headless Discord login on the canonical handler. Remove 22 compatibility modules, the unused periodic sync helper and the unused `exam_candidates` field from newly scraped outlines and timetables.
+- On startup, `init_db()` adds `countdown_json` and `muted_notifications_json` to existing reminder preferences.

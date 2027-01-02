@@ -40,6 +40,8 @@ SYLLABUS_EXAM_EXCLUDE_PATTERNS = [
     r"\bprep",
 ]
 _SYLLABUS_SEGMENT_SPLIT = r"[，,；;。:：/|、\n()（）\[\]【】]+"
+_REVIEW_LABEL = re.compile(r"[(（\[【]\s*(檢討|複習|review)\s*[)）\]】]")
+_ADDITIONAL_REPORT = re.compile(r"(?:以及|及|與|和)\s*(?:口頭|書面|分組)?報告\s*$")
 
 
 def is_syllabus_exam_topic(topic: Any) -> bool:
@@ -52,13 +54,19 @@ def is_syllabus_exam_topic(topic: Any) -> bool:
     text = re.sub(r"\s+", " ", str(topic or "")).strip().lower()
     if not text:
         return False
+    # Attach a short review label to the preceding exam. Longer study notes
+    # such as （考前複習請看講義） stay separate from the exam title.
+    text = _REVIEW_LABEL.sub(r" \1，", text)
     for segment in re.split(_SYLLABUS_SEGMENT_SPLIT, text):
         if not any(re.search(pattern, segment) for pattern in SYLLABUS_EXAM_PATTERNS):
             continue
+        # A separate report can share the date. Keep any review words before it.
+        segment = _ADDITIONAL_REPORT.sub("", segment)
         if any(re.search(pattern, segment) for pattern in SYLLABUS_EXAM_EXCLUDE_PATTERNS):
             continue
         return True
     return False
+
 
 def matches_course_keyword(course_label: str, keyword: str) -> bool:
     if not keyword:

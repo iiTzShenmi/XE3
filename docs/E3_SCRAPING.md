@@ -6,7 +6,9 @@ All examples below use synthetic data. You can read the whole flow on GitHub wit
 
 ## 1. Find the course
 
-[The session code](../agent/features/e3/scraper/get_course/get_user_data.py) tries saved cookies when fetching the dashboard at `/my/`. When the session expires, XE3 attempts one browser login. It accepts only an E3 dashboard with authenticated page markers. A failed login leaves the saved cookies, dashboard and course index intact.
+Discord `/e3 login` starts a [fresh headless browser](../agent/features/e3/scraper/get_course/headless_portal.py) at the [NYCU Portal entry for E3](https://portal.nycu.edu.tw/portal/newe3p). It submits the form once and stops on interactive verification. XE3 checks the authenticated dashboard in the browser and again over HTTP, then confirms current courses before replacing the session. This command runs independently of `E3_INTERACTIVE_LOGIN`.
+
+For refreshes and scheduled checks, [the session code](../agent/features/e3/scraper/get_course/get_user_data.py) tries saved cookies at `/my/`. An expired Portal session requires explicit renewal. Other accounts can fall back to one browser login using the configured mode.
 
 **For NYCU members on a personal desktop**, set `E3_INTERACTIVE_LOGIN=portal` before starting XE3. For example, in Bash run `export E3_INTERACTIVE_LOGIN=portal` in the terminal you use to start XE3. Valid cached sessions are still reused. When sign-in is needed, Chrome opens the [NYCU Portal entry for E3](https://portal.nycu.edu.tw/#/redirect/newe3p). Enter your credentials and complete any verification directly in Chrome, then wait for the E3 dashboard. Portal mode checks both the original tab and any new tab for up to three minutes. XE3 checks the dashboard again before saving the session.
 

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from agent.features.e3 import handler
 from agent.features.e3.data.course_runtime import course_outline_summary
 from agent.features.e3.services.events import _syllabus_exam_events
 from agent.features.e3.utils.common import is_syllabus_exam_topic
@@ -50,6 +51,29 @@ def _exam_dates(rows):
         datetime.fromisoformat(event["due_at"]).astimezone(TAIPEI_TZ).date().isoformat()
         for event in events
     ]
+
+
+@pytest.mark.parametrize(("topic", "is_exam"), [
+    ("期中考", True),
+    ("期中考（含報告）", True),
+    ("期中考及報告", True),
+    ("期末考與口頭報告", True),
+    ("期中考（考前複習請看講義）", True),
+    ("期中考檢討", False),
+    ("期中考（檢討）", False),
+    ("期末考（複習）", False),
+    ("期末報告", False),
+    ("期中考檢討及報告", False),
+    ("Midterm (Review)", False),
+    ("期中考（檢討）、隨堂小考", True),
+])
+def test_exam_decision_matches_events_and_course_views(topic, is_exam):
+    rows = [{"class_date": "2026-11-04", "class_data": topic}]
+    payload = {"timetable": {"course_outline_data": {"syllabus": rows}}}
+    assert is_syllabus_exam_topic(topic) is is_exam
+    assert bool(_exam_dates(rows)) is is_exam
+    for summarize in (course_outline_summary, handler._course_outline_summary):
+        assert bool(summarize(payload)["exam_lines"]) is is_exam
 
 
 def test_only_real_exam_rows_become_events():

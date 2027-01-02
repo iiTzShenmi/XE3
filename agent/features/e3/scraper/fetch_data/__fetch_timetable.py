@@ -12,44 +12,8 @@ from ..utils import save_json, ensure_course_folder, safe_name
 from .. import config
 
 
-EXAM_KEYWORDS = [
-    "exam",
-    "midterm",
-    "final",
-    "quiz",
-    "期中",
-    "期末",
-    "考試",
-    "測驗",
-]
-
-
 def _clean_text(text):
     return re.sub(r"\s+", " ", str(text or "").strip())
-
-
-def _extract_exam_candidates(text, source):
-    cleaned = _clean_text(text)
-    lowered = cleaned.lower()
-    if not cleaned or not any(keyword in lowered for keyword in EXAM_KEYWORDS):
-        return []
-
-    date_patterns = [
-        r"\d{4}[/-]\d{1,2}[/-]\d{1,2}(?:\s+\d{1,2}:\d{2})?",
-        r"\d{4}年\d{1,2}月\d{1,2}日(?:\s*\d{1,2}[:：]\d{2})?",
-        r"\d{1,2}[/-]\d{1,2}(?:\s+\d{1,2}:\d{2})?",
-    ]
-    date_hits = []
-    for pattern in date_patterns:
-        date_hits.extend(re.findall(pattern, cleaned))
-
-    return [
-        {
-            "source": source,
-            "text": cleaned[:300],
-            "date_mentions": list(dict.fromkeys(date_hits))[:5],
-        }
-    ]
 
 
 def _collect_script_urls(soup, base_url):
@@ -120,7 +84,6 @@ def fetch_timetable(course_id, course_name, session, cookies):
     iframe = main_content.find("iframe")
     iframe_src = iframe.get("src", "") if iframe else ""
     timetable_data = {}
-    exam_candidates = []
     page_nav_links = []
     for anchor in soup.select("a[href][data-key]"):
         href = urljoin(resp.url, anchor.get("href", ""))
@@ -193,18 +156,6 @@ def fetch_timetable(course_id, course_name, session, cookies):
                     if key in course_outline_data:
                         course_outline_data[f"{key}_normalized"] = _strip_numeric_keys(course_outline_data[key])
 
-                base_data = course_outline_data.get("base") or {}
-                desc_data = course_outline_data.get("description") or {}
-                if isinstance(base_data, dict):
-                    exam_candidates.extend(_extract_exam_candidates(" ".join(str(v) for v in base_data.values()), "timetable:endpoint_base"))
-                if isinstance(desc_data, dict):
-                    exam_candidates.extend(_extract_exam_candidates(" ".join(str(v) for v in desc_data.values()), "timetable:endpoint_description"))
-                syllabus_data = course_outline_data.get("syllabus") or []
-                if isinstance(syllabus_data, list):
-                    for row in syllabus_data:
-                        if isinstance(row, dict):
-                            exam_candidates.extend(_extract_exam_candidates(" ".join(str(v) for v in row.values()), "timetable:endpoint_syllabus"))
-
             tables = {}
             tbl_object = iframe_soup.find("table", id="tbl_object")
             if tbl_object:
@@ -238,10 +189,8 @@ def fetch_timetable(course_id, course_name, session, cookies):
                         tables["course_info"]["prerequisite"] = span_text
                     elif span_name == "col_outline":
                         tables["course_info"]["outline"] = span_text
-                        exam_candidates.extend(_extract_exam_candidates(span_text, "timetable:course_outline"))
                     elif span_name == "col_textbook":
                         tables["course_info"]["textbook"] = span_text
-                exam_candidates.extend(_extract_exam_candidates(" ".join(tables["course_info"].values()), "timetable:course_info"))
 
             extra_tables = {}
             for table in iframe_soup.find_all("table", id=re.compile(r"^tbl_")):
@@ -254,7 +203,6 @@ def fetch_timetable(course_id, course_name, session, cookies):
                     cells = [cell for cell in cells if cell]
                     if cells:
                         rows.append(cells)
-                        exam_candidates.extend(_extract_exam_candidates(" ".join(cells), f"timetable:{table_id}"))
                 if rows:
                     extra_tables[table_id] = rows
 
@@ -274,7 +222,6 @@ def fetch_timetable(course_id, course_name, session, cookies):
         "page_nav_links": page_nav_links,
         "course_outline_data": course_outline_data,
         "timetable_data": timetable_data,
-        "exam_candidates": exam_candidates,
     })
     print(f"[+] Saved timetable data for {course_name}")
     return True
