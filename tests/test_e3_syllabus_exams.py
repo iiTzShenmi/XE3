@@ -116,3 +116,89 @@ def test_course_summary_lists_only_real_exams():
     summary = course_outline_summary(payload)
     assert len(summary["exam_lines"]) == 1
     assert summary["exam_lines"][0].startswith("2026-11-04")
+
+
+# ---- Exam start time from the course's class periods (cos_time) ----
+
+from agent.features.e3.utils.common import nycu_class_start, parse_nycu_class_times  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("cos_time", "expected"),
+    [
+        ("R234-XX101[GF]", {3: ["2", "3", "4"]}),
+        ("F56-XX102[GF],F56-YY305[YM]", {4: ["5", "6"]}),
+        ("M34R2-XX115[GF]", {0: ["3", "4"], 3: ["2"]}),
+        ("T678-CS-PC3[GF]", {1: ["6", "7", "8"]}),
+        ("Wab-XX201[BA],Wn-XX201[BA]", {2: ["n", "a", "b"]}),
+        ("Syz-XX[GF]", {5: ["y", "z"]}),
+        ("M567-", {0: ["5", "6", "7"]}),
+        ("", {}),
+        (None, {}),
+    ],
+)
+def test_parse_nycu_class_times(cos_time, expected):
+    assert parse_nycu_class_times(cos_time) == expected
+
+
+@pytest.mark.parametrize(
+    ("cos_time", "weekday", "expected"),
+    [
+        ("R234-XX101[GF]", 3, (9, 0)),
+        ("R234-XX101[GF]", 0, None),
+        ("M34R2-XX115[GF]", 0, (10, 10)),
+        ("Wab-XX201[BA],Wn-XX201[BA]", 2, (12, 20)),
+        ("Fcd-XX[GF]", 4, (20, 30)),
+        ("", 3, None),
+    ],
+)
+def test_nycu_class_start(cos_time, weekday, expected):
+    assert nycu_class_start(cos_time, weekday) == expected
+
+
+def _exam_events(rows, cos_time):
+    payload = {"course_outline_data": {"base_normalized": {"cos_time": cos_time}, "syllabus_normalized": rows}}
+    return _syllabus_exam_events("1", "Demo", payload)
+
+
+def _local_due(event):
+    return datetime.fromisoformat(event["due_at"]).astimezone(TAIPEI_TZ).strftime("%Y-%m-%d %H:%M")
+
+
+def test_exam_starts_at_first_class_period_that_day():
+    rows = [{"class_date": "2026-10-29(四)", "class_data": "Midterm (Ch. 1~3)"}]
+    events = _exam_events(rows, "R234-XX101[GF]")
+    assert [_local_due(e) for e in events] == ["2026-10-29 09:00"]
+    assert '"class_time": "09:00"' in events[0]["payload_json"]
+
+
+def test_exam_on_other_campus_segment_uses_same_weekday():
+    rows = [{"class_date": "2026-12-25(五)", "class_data": "期末考 Final Exam"}]
+    assert [_local_due(e) for e in _exam_events(rows, "F56-XX102[GF],F56-YY305[YM]")] == ["2026-12-25 13:20"]
+
+
+def test_topic_date_on_another_class_day_uses_that_days_period():
+    # Course meets Monday 3-4 and Thursday 2; the topic moves the exam from Monday to Thursday.
+    rows = [{"class_date": "2026-11-02(一)", "class_data": "期中考 11/5"}]
+    assert [_local_due(e) for e in _exam_events(rows, "M34R2-XX115[GF]")] == ["2026-11-05 09:00"]
+
+
+def test_exam_on_a_day_without_class_keeps_midnight():
+    rows = [{"class_date": "2026-12-28(一)", "class_data": "期末考 1/4"}]
+    events = _exam_events(rows, "R234-XX101[GF]")  # 2027-01-04 is a Monday, no class then
+    assert [_local_due(e) for e in events] == ["2027-01-04 00:00"]
+    assert '"class_time": null' in events[0]["payload_json"]
+
+
+def test_missing_class_time_keeps_midnight():
+    rows = [{"class_date": "2026-10-29(四)", "class_data": "Midterm"}]
+    assert [_local_due(e) for e in _exam_events(rows, "")] == ["2026-10-29 00:00"]
+
+
+def test_class_time_keeps_the_date_based_event_uid():
+    # Events stored before class times existed must be updated in place, not duplicated.
+    rows = [{"class_date": "2026-10-29(四)", "class_data": "Midterm"}]
+    with_time = _exam_events(rows, "R234-XX101[GF]")
+    without_time = _exam_events(rows, "")
+    assert _local_due(with_time[0]) != _local_due(without_time[0])
+    assert with_time[0]["event_uid"] == without_time[0]["event_uid"]

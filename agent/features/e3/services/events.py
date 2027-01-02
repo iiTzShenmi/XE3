@@ -4,7 +4,13 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from ..utils.common import assignment_items, is_assignment_completed, is_syllabus_exam_topic, normalize_title_token
+from ..utils.common import (
+    assignment_items,
+    is_assignment_completed,
+    is_syllabus_exam_topic,
+    normalize_title_token,
+    nycu_class_start,
+)
 
 
 DATETIME_PATTERNS = [
@@ -216,6 +222,8 @@ def _syllabus_exam_events(course_id, course_name, timetable_payload):
     )
     if not isinstance(syllabus_rows, list):
         syllabus_rows = []
+    base = outline_data.get("base_normalized") or outline_data.get("base") or {}
+    cos_time = base.get("cos_time") if isinstance(base, dict) else ""
 
     events = []
     seen = set()
@@ -226,17 +234,27 @@ def _syllabus_exam_events(course_id, course_name, timetable_payload):
         class_date = row.get("class_date") or row.get("date")
         if not is_syllabus_exam_topic(topic):
             continue
-        due_dt = _normalize_due_dt(_infer_exam_date_from_topic(topic, class_date))
-        if not due_dt:
+        exam_dt = _infer_exam_date_from_topic(topic, class_date)
+        if exam_dt is None:
             continue
+        # The syllabus gives only a date. Start the exam with the course's first period
+        # that weekday; keep 00:00 when the course does not meet that day.
+        class_start = nycu_class_start(cos_time, exam_dt.weekday()) if (exam_dt.hour, exam_dt.minute) == (0, 0) else None
+        # The uid keeps using the date alone, as before class times were added, so stored
+        # events are updated in place instead of duplicated (and not reminded twice).
+        uid_dt = _normalize_due_dt(exam_dt)
+        if class_start:
+            exam_dt = exam_dt.replace(hour=class_start[0], minute=class_start[1])
+        due_dt = _normalize_due_dt(exam_dt)
         title = f"課綱考試｜{topic}"
-        event_uid = _make_event_uid("syllabus_exam", course_id, topic, due_dt.isoformat())
+        event_uid = _make_event_uid("syllabus_exam", course_id, topic, uid_dt.isoformat())
         if event_uid in seen:
             continue
         seen.add(event_uid)
         payload = {
             "source": "course_outline_syllabus",
             "class_date": class_date,
+            "class_time": f"{class_start[0]:02d}:{class_start[1]:02d}" if class_start else None,
             "topic": topic,
             "week_id": row.get("week_id"),
             "course_id": course_id,
