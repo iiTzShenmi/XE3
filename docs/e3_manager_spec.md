@@ -1,4 +1,4 @@
-# E3 Manager Spec (LINE Bot)
+# E3 Manager Spec
 
 ## Scope
 
@@ -94,7 +94,9 @@ CREATE TABLE notification_log (
 );
 ```
 
-## Command Contract (LINE)
+## Command Contract
+
+Text commands, as typed after the Discord prefix (`!e3 ...`); the `/e3` slash commands map to them.
 
 ### Authentication
 
@@ -150,7 +152,7 @@ Steps:
 2. For each user event, compute whether any lead time threshold is reached.
 3. Respect quiet hours and digest mode.
 4. Check `notification_log` dedup key (`user_id + event_uid + lead_time`).
-5. Send LINE message and store send result.
+5. Send the Discord message and store the send result.
 
 ## Default Reminder Rules
 

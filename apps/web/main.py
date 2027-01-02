@@ -1,5 +1,5 @@
 from agent.core.config import auto_reload_enabled, port
-from agent.platforms.line.app import app
+from agent.platforms.web.app import app
 
 
 if __name__ == '__main__':

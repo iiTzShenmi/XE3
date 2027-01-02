@@ -2134,7 +2134,7 @@ def _build_course_bubble(summary):
 
 def _require_line_user(line_user_id):
     if not line_user_id:
-        return None, "這個 E3 指令需要 LINE 使用者身分（請在 1:1 聊天中使用）。"
+        return None, "這個 E3 指令需要 Discord 使用者身分，請用 Discord 執行。"
     user_id = upsert_user(line_user_id)
     return user_id, None
 
