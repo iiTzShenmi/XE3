@@ -1007,6 +1007,25 @@ def _format_grade_target_result(result, *, cache_status, line_user_id):
                 f"每項先估 **{float(assumed_weight_each):.2f}%**。"
             )
 
+    policy_note = ""
+    pending_note = ""
+    unmatched_note = ""
+    if str(result.get("weight_basis") or "") == "syllabus":
+        parts = "、".join(
+            f"{_shorten_title(category.get('label'), max_len=20)} {float(category.get('weight') or 0.0):g}%"
+            for category in result.get("policy_categories") or []
+        )
+        policy_note = f"📘 E3 沒有設定配分，XE3 依課綱的評分方式試算：{parts}。每一類平均分給 E3 上對應的項目。"
+        pending = [_shorten_title(label, max_len=20) for label in result.get("pending_categories") or []]
+        if pending:
+            pending_note = f"🕓 E3 還沒有這些類別的成績，先當成尚未完成：{'、'.join(pending)}。"
+        unmatched = list(result.get("unmatched_items") or [])
+        if unmatched:
+            names = "、".join(_shorten_title(name, max_len=20) for name in unmatched[:5])
+            more = " 等" if len(unmatched) > 5 else ""
+            unmatched_note = f"⚠️ 這些 E3 項目對不到課綱的類別，沒有算進去：{names}{more}。"
+    basis_notes = [(note, tone) for note, tone in ((policy_note, "info"), (pending_note, "info"), (unmatched_note, "warn")) if note]
+
     def _metric_row(label, value, color="#0F172A"):
         return {
             "type": "box",
@@ -1112,6 +1131,8 @@ def _format_grade_target_result(result, *, cache_status, line_user_id):
         lines.extend(["", known_weight_note])
     if assumption_note:
         lines.extend(["", assumption_note])
+    for note, _tone in basis_notes:
+        lines.extend(["", note])
 
     if status == "already_reached":
         lines.extend(["", "🎉 依目前已知配分來看，你已經達到這個目標了。"])
@@ -1164,6 +1185,8 @@ def _format_grade_target_result(result, *, cache_status, line_user_id):
         body_contents.extend([{"type": "separator", "margin": "md"}, _note_block(known_weight_note, "warn")])
     if assumption_note:
         body_contents.extend([{"type": "separator", "margin": "md"}, _note_block(assumption_note, "info")])
+    for note, tone in basis_notes:
+        body_contents.extend([{"type": "separator", "margin": "md"}, _note_block(note, tone)])
 
     if status == "already_reached":
         body_contents.extend([{"type": "separator", "margin": "md"}, _note_block("🎉 依目前已知配分來看，你已經達到這個目標了。", "good")])
