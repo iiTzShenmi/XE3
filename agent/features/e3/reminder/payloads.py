@@ -11,7 +11,31 @@ from agent.features.e3.views.payloads import attach_message_meta, line_response
 
 DEFAULT_LOOKAHEAD_HOURS = 36
 DEFAULT_SCHEDULE = ["09:00", "21:00"]
-COUNTDOWN_HOURS = [12, 2]
+# Hours before a deadline at which a countdown alert can be sent.
+# Users pick any subset of COUNTDOWN_HOUR_OPTIONS; DEFAULT_COUNTDOWN_HOURS applies until they do.
+COUNTDOWN_HOUR_OPTIONS = [24, 12, 6, 3, 2, 1]
+DEFAULT_COUNTDOWN_HOURS = [24, 2]
+# Notification types a user can mute. Stored as the muted list, so a type added later starts on.
+NOTIFICATION_TYPE_LABELS = {
+    "new_homework": "新作業開放",
+    "grade": "成績公布",
+    "syllabus_exam": "課綱預定考試",
+}
+NOTIFICATION_TYPE_ALIASES = {
+    "new_homework": "new_homework",
+    "homework": "new_homework",
+    "hw": "new_homework",
+    "新作業": "new_homework",
+    "作業": "new_homework",
+    "grade": "grade",
+    "grades": "grade",
+    "成績": "grade",
+    "syllabus_exam": "syllabus_exam",
+    "syllabus": "syllabus_exam",
+    "課綱": "syllabus_exam",
+    "課綱考試": "syllabus_exam",
+}
+SYLLABUS_EXAM_SOURCE = "course_outline_syllabus"
 DEFAULT_BRIEFING_LOCATION = "新竹市東區"
 DEFAULT_BRIEFING_COORD_KEY = "新竹市"
 
@@ -49,6 +73,80 @@ def load_schedule(row: Any) -> list[str]:
         if slot and slot not in normalized:
             normalized.append(slot)
     return normalized or list(DEFAULT_SCHEDULE)
+
+
+def normalize_countdown_hours(values: Any) -> list[int]:
+    """Keep only supported countdown hours, sorted from earliest alert to latest."""
+    if not isinstance(values, (list, tuple, set)):
+        return []
+    selected = set()
+    for value in values:
+        try:
+            hours = int(str(value).strip())
+        except (TypeError, ValueError):
+            continue
+        if hours in COUNTDOWN_HOUR_OPTIONS:
+            selected.add(hours)
+    return sorted(selected, reverse=True)
+
+
+def load_countdown_hours(row: Any) -> list[int]:
+    """Return the user's countdown hours; an empty list means countdown alerts are off."""
+    raw = row_value(row, "countdown_json")
+    if raw is None or str(raw).strip() == "":
+        return list(DEFAULT_COUNTDOWN_HOURS)
+    try:
+        parsed = json.loads(str(raw))
+    except json.JSONDecodeError:
+        return list(DEFAULT_COUNTDOWN_HOURS)
+    if not isinstance(parsed, list):
+        return list(DEFAULT_COUNTDOWN_HOURS)
+    return normalize_countdown_hours(parsed)
+
+
+def load_muted_notifications(row: Any) -> list[str]:
+    """Return the notification types this user muted; an empty list means everything is on."""
+    raw = row_value(row, "muted_notifications_json")
+    if raw is None or str(raw).strip() == "":
+        return []
+    try:
+        parsed = json.loads(str(raw))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [key for key in NOTIFICATION_TYPE_LABELS if key in parsed]
+
+
+def notification_enabled(row: Any, notification_type: str) -> bool:
+    return notification_type not in load_muted_notifications(row)
+
+
+def enabled_notification_types(muted: list[str]) -> list[str]:
+    return [key for key in NOTIFICATION_TYPE_LABELS if key not in muted]
+
+
+def format_notification_types(enabled: list[str]) -> str:
+    if not enabled:
+        return "全部關閉"
+    return "、".join(NOTIFICATION_TYPE_LABELS[key] for key in enabled if key in NOTIFICATION_TYPE_LABELS)
+
+
+def is_syllabus_exam_row(row: Any) -> bool:
+    raw = row_value(row, "payload_json")
+    if not raw:
+        return False
+    try:
+        payload = json.loads(str(raw))
+    except (TypeError, json.JSONDecodeError):
+        return False
+    return isinstance(payload, dict) and str(payload.get("source") or "").strip().lower() == SYLLABUS_EXAM_SOURCE
+
+
+def format_countdown_hours(hours: list[int]) -> str:
+    if not hours:
+        return "關閉"
+    return " / ".join(f"{value} 小時" for value in hours) + "前"
 
 
 def format_due_label(value: Any) -> str:

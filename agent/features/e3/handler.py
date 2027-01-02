@@ -20,6 +20,7 @@ from .utils.common import (
     format_due_at_full as _format_due_at_full,
     is_assignment_completed as _is_assignment_completed,
     is_discord_user_key as _is_discord_user_key,
+    is_syllabus_exam_topic,
     matches_course_keyword as _matches_course_keyword,
     normalize_due_at as _normalize_due_at,
     parse_due_at_sort_key as _parse_due_at_sort_key,
@@ -60,6 +61,8 @@ from .data.db import (
     mark_missing_events_inactive,
     upsert_grade_item,
     update_reminder_enabled,
+    update_muted_notifications,
+    update_reminder_countdown,
     update_reminder_schedule,
     update_login_state,
     upsert_e3_account,
@@ -67,6 +70,18 @@ from .data.db import (
     upsert_user,
 )
 from .services.events import extract_events_from_fetch_all
+from .reminder.payloads import (
+    COUNTDOWN_HOUR_OPTIONS,
+    DEFAULT_COUNTDOWN_HOURS,
+    NOTIFICATION_TYPE_ALIASES,
+    NOTIFICATION_TYPE_LABELS,
+    enabled_notification_types,
+    format_countdown_hours,
+    format_notification_types,
+    load_countdown_hours,
+    load_muted_notifications,
+    normalize_countdown_hours,
+)
 from .services.grade_calculator import calculate_grade_target
 from .data.file_proxy import build_proxy_url
 from .services.secrets import decrypt_secret, encrypt_secret
@@ -2259,19 +2274,80 @@ def _store_last_event_index(line_user_id, ordered_groups):
     _LAST_EVENT_INDEX[line_user_id] = mapping
 
 
-def _format_reminder_summary(enabled, schedule, timezone_name="Asia/Taipei"):
+_REMINDER_SWITCH_NOTE = "關閉提醒會暫停所有自動提醒（含成績通知），背景同步照常，個別設定會保留。"
+
+
+def _format_reminder_summary(enabled, schedule, timezone_name="Asia/Taipei", countdown_hours=None, muted=None):
     schedule_text = ", ".join(schedule) if schedule else "未設定"
+    countdown = DEFAULT_COUNTDOWN_HOURS if countdown_hours is None else countdown_hours
+    notify_types = enabled_notification_types(list(muted or []))
     return (
         "⏰ E3 提醒設定\n"
         "──────────\n"
         f"🟢 狀態：{'開啟' if enabled else '關閉'}\n"
         f"🌏 時區：{timezone_name}\n"
         f"🕘 時段：{schedule_text}\n"
+        f"⏳ 截止倒數：{format_countdown_hours(countdown)}\n"
+        f"🔔 通知類型：{format_notification_types(notify_types)}\n"
+        f"ℹ️ {_REMINDER_SWITCH_NOTE}\n"
         "▶️ 可先按 Test Reminder 看實際訊息內容。"
     )
 
 
-def _build_reminder_settings_flex(enabled, schedule, alt_text):
+def _parse_notify_choice(tokens, muted) -> list[str] | None:
+    """Parse `e3 remind type ...` and return the new muted list, or None when invalid.
+
+    Forms: `all`, `none`, `<types>` (the types to keep on), `<types> on|off` (switch only those).
+    """
+    words = [word for word in re.split(r"[\s,，+/、]+", " ".join(str(t) for t in tokens).strip().lower()) if word]
+    if not words:
+        return None
+    if words == ["all"] or words == ["全部"]:
+        return []
+    if words in (["none"], ["off"], ["關閉"]):
+        return list(NOTIFICATION_TYPE_LABELS)
+    switch = None
+    if words[-1] in {"on", "off", "開", "關", "開啟", "關閉"}:
+        switch = words[-1] in {"on", "開", "開啟"}
+        words = words[:-1]
+    types = []
+    for word in words:
+        key = NOTIFICATION_TYPE_ALIASES.get(word)
+        if key is None:
+            return None
+        if key not in types:
+            types.append(key)
+    if not types:
+        return None
+    if switch is None:
+        return [key for key in NOTIFICATION_TYPE_LABELS if key not in types]
+    current = set(muted or [])
+    if switch:
+        current.difference_update(types)
+    else:
+        current.update(types)
+    return [key for key in NOTIFICATION_TYPE_LABELS if key in current]
+
+
+def _parse_countdown_choice(tokens) -> list[int] | None:
+    """Parse `e3 remind before ...` arguments; return None when the input is invalid."""
+    raw = " ".join(str(token) for token in tokens).strip().lower()
+    if raw in {"off", "none", "關閉", "關"}:
+        return []
+    if raw in {"default", "預設"}:
+        return list(DEFAULT_COUNTDOWN_HOURS)
+    parts = [part for part in re.split(r"[\s,，+/、]+", raw.replace("小時", "").replace("h", "")) if part]
+    if not parts:
+        return None
+    hours = normalize_countdown_hours(parts)
+    if len(hours) != len(set(parts)):
+        return None
+    return hours
+
+
+def _build_reminder_settings_flex(enabled, schedule, alt_text, countdown_hours=None, muted=None):
+    countdown = list(DEFAULT_COUNTDOWN_HOURS if countdown_hours is None else countdown_hours)
+    notify_types = enabled_notification_types(list(muted or []))
     status_text = "已開啟" if enabled else "已關閉"
     status_color = "#15803D" if enabled else "#B91C1C"
     bg_color = "#F0FDF4" if enabled else "#FEF2F2"
@@ -2292,7 +2368,7 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text):
             button["color"] = color
         return button
 
-    return {
+    flex = {
         "type": "flex",
         "altText": alt_text,
         "contents": {
@@ -2355,13 +2431,27 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text):
                             },
                             {
                                 "type": "text",
+                                "text": f"⏳ 截止倒數｜{format_countdown_hours(countdown)}",
+                                "size": "sm",
+                                "wrap": True,
+                                "color": "#0F172A",
+                            },
+                            {
+                                "type": "text",
+                                "text": f"🔔 通知類型｜{format_notification_types(notify_types)}",
+                                "size": "sm",
+                                "wrap": True,
+                                "color": "#0F172A",
+                            },
+                            {
+                                "type": "text",
                                 "text": "──────────",
                                 "size": "xs",
                                 "color": "#94A3B8",
                             },
                             {
                                 "type": "text",
-                                "text": "📦 每天會先用本地快取整理，再在時段內送出提醒。",
+                                "text": _REMINDER_SWITCH_NOTE,
                                 "size": "xs",
                                 "wrap": True,
                                 "color": "#475569",
@@ -2398,6 +2488,32 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text):
                         "wrap": True,
                         "color": "#334155",
                     },
+                    {
+                        "type": "text",
+                        "text": "⏳ 截止倒數",
+                        "weight": "bold",
+                        "size": "sm",
+                        "color": "#334155",
+                    },
+                    {
+                        "type": "box",
+                        "layout": "horizontal",
+                        "spacing": "sm",
+                        "contents": [
+                            _button("24+2 小時", "e3 remind before 24h,2h"),
+                            _button("只有 2 小時", "e3 remind before 2h"),
+                            _button("關閉倒數", "e3 remind before off"),
+                        ],
+                    },
+                    {
+                        "type": "text",
+                        "text": "可自訂：e3 remind before 24h,3h（可選 "
+                        + "、".join(str(value) for value in COUNTDOWN_HOUR_OPTIONS)
+                        + " 小時）",
+                        "size": "xs",
+                        "wrap": True,
+                        "color": "#64748B",
+                    },
                 ],
             },
             "footer": {
@@ -2410,6 +2526,13 @@ def _build_reminder_settings_flex(enabled, schedule, alt_text):
             },
         },
     }
+    return attach_message_meta(
+        flex,
+        reminder_enabled=bool(enabled),
+        reminder_schedule=list(schedule or []),
+        reminder_countdown_hours=countdown,
+        reminder_notify_types=notify_types,
+    )
 
 
 def _build_text_summary_flex(title, text, *, color="#2563EB", alt_text=None):
@@ -2562,7 +2685,7 @@ def _course_outline_summary(payload):
         class_date = _clean_outline_text(row.get("class_date"))
         if not topic or not class_date:
             continue
-        if not any(keyword in topic.lower() for keyword in ("exam", "midterm", "final", "quiz", "期中", "期末", "考試", "測驗")):
+        if not is_syllabus_exam_topic(topic):
             continue
         short_date = _short_exam_date(class_date)
         short_topic = _short_exam_topic(topic)
@@ -3320,43 +3443,66 @@ def _handle_remind(tokens, line_user_id):
     if err:
         return err
 
-    prefs = ensure_reminder_prefs(user_id)
+    ensure_reminder_prefs(user_id)
     subcommand = tokens[1].lower() if len(tokens) >= 2 else "show"
 
-    if subcommand in {"show", "狀態"}:
-        schedule = _load_reminder_schedule(prefs)
-        text = _format_reminder_summary(bool(prefs["enabled"]), schedule, prefs["timezone"])
-        flex = _build_reminder_settings_flex(bool(prefs["enabled"]), schedule, text)
+    def _settings_response(prefix=""):
+        current = get_reminder_prefs(user_id)
+        enabled = bool(current["enabled"]) if current else False
+        schedule = _load_reminder_schedule(current)
+        countdown = load_countdown_hours(current)
+        muted = load_muted_notifications(current)
+        timezone_name = current["timezone"] if current else "Asia/Taipei"
+        text = prefix + _format_reminder_summary(enabled, schedule, timezone_name, countdown, muted)
+        flex = _build_reminder_settings_flex(enabled, schedule, text, countdown, muted)
         return _line_response(text, messages=[flex] if flex else None)
+
+    if subcommand in {"show", "狀態"}:
+        return _settings_response()
 
     if subcommand in {"on", "開啟"}:
         update_reminder_enabled(user_id, True)
-        prefs = get_reminder_prefs(user_id)
-        schedule = _load_reminder_schedule(prefs)
-        text = "✅ 已開啟 E3 自動提醒。\n\n" + _format_reminder_summary(True, schedule, prefs["timezone"])
-        flex = _build_reminder_settings_flex(True, schedule, text)
-        return _line_response(text, messages=[flex] if flex else None)
+        return _settings_response("✅ 已開啟 E3 自動提醒。\n\n")
 
     if subcommand in {"off", "關閉"}:
         update_reminder_enabled(user_id, False)
-        prefs = get_reminder_prefs(user_id)
-        schedule = _load_reminder_schedule(prefs)
-        text = "🛑 已關閉 E3 自動提醒。\n\n" + _format_reminder_summary(False, schedule, prefs["timezone"])
-        flex = _build_reminder_settings_flex(False, schedule, text)
-        return _line_response(text, messages=[flex] if flex else None)
+        return _settings_response("🛑 已關閉 E3 自動提醒。\n\n")
 
     if subcommand in {"schedule", "time", "時段"}:
         choice = _schedule_choice_from_value(tokens[2] if len(tokens) >= 3 else "")
         if not choice:
             return "⚠️ 用法：`e3 remind schedule both|morning|evening`"
         update_reminder_schedule(user_id, choice)
-        prefs = get_reminder_prefs(user_id)
-        enabled = bool(prefs["enabled"]) if prefs else False
-        text = "🕘 已更新提醒時段。\n\n" + _format_reminder_summary(enabled, choice, prefs["timezone"])
-        flex = _build_reminder_settings_flex(enabled, choice, text)
-        return _line_response(text, messages=[flex] if flex else None)
+        return _settings_response("🕘 已更新提醒時段。\n\n")
 
-    return "⚠️ 用法：`e3 remind show`、`e3 remind on`、`e3 remind off`、`e3 remind schedule both|morning|evening`"
+    if subcommand in {"before", "倒數"}:
+        countdown_usage = (
+            "⚠️ 用法：`e3 remind before 24h,2h`、`e3 remind before off`、`e3 remind before default`\n"
+            "可選的小時數：" + "、".join(str(value) for value in COUNTDOWN_HOUR_OPTIONS)
+        )
+        choice = _parse_countdown_choice(tokens[2:])
+        if choice is None:
+            return countdown_usage
+        update_reminder_countdown(user_id, choice)
+        prefix = "⏳ 已關閉截止倒數提醒。\n\n" if not choice else "⏳ 已更新截止倒數提醒。\n\n"
+        return _settings_response(prefix)
+
+    if subcommand in {"type", "通知"}:
+        choice = _parse_notify_choice(tokens[2:], load_muted_notifications(get_reminder_prefs(user_id)))
+        if choice is None:
+            return (
+                "⚠️ 用法：`e3 remind type all`、`e3 remind type none`、"
+                "`e3 remind type grade off`、`e3 remind type homework,grade`\n"
+                "類型：homework（新作業開放）、grade（成績公布）、syllabus_exam（課綱預定考試）"
+            )
+        update_muted_notifications(user_id, choice)
+        return _settings_response("🔔 已更新通知類型。\n\n")
+
+    return (
+        "⚠️ 用法：`e3 remind show`、`e3 remind on`、`e3 remind off`、"
+        "`e3 remind schedule both|morning|evening`、`e3 remind before 24h,2h|off|default`、"
+        "`e3 remind type all|none|<類型> on|off`"
+    )
 
 
 def _login(action, logger, line_user_id):

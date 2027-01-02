@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from ..utils.common import assignment_items, is_assignment_completed, normalize_title_token
+from ..utils.common import assignment_items, is_assignment_completed, is_syllabus_exam_topic, normalize_title_token
 
 
 DATETIME_PATTERNS = [
@@ -14,18 +14,9 @@ DATETIME_PATTERNS = [
     "%Y/%m/%d",
 ]
 
-EXAM_KEYWORDS = ["期中", "期末", "考試", "測驗"]
-ENGLISH_EXAM_PATTERNS = [
-    r"\bmidterm\b",
-    r"\bmid-term\b",
-    r"\bexam\b",
-    r"\bquiz\b",
-    r"\bsmall test\b",
-    r"\bfinal exam\b",
-    r"\bfinal evaluation\b",
-    r"\bmidterm exam\b",
-    r"\bmid-term exam\b",
-]
+# A month/day written inside a syllabus topic (e.g. "期中考 11/5") is trusted only when it
+# lands this close to the row's class date; otherwise it is likely a chapter like "Ch. 3/4".
+SYLLABUS_TOPIC_DATE_MAX_DRIFT_DAYS = 14
 TAIPEI_TZ = timezone(timedelta(hours=8))
 
 
@@ -163,15 +154,6 @@ def _infer_event_type(title, fallback="calendar"):
     return fallback
 
 
-def _contains_exam_keyword(text):
-    lowered = str(text or "").strip().lower()
-    if not lowered:
-        return False
-    if any(keyword in lowered for keyword in EXAM_KEYWORDS):
-        return True
-    return any(re.search(pattern, lowered) for pattern in ENGLISH_EXAM_PATTERNS)
-
-
 def _clean_event_text(text):
     cleaned = html.unescape(str(text or ""))
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
@@ -197,11 +179,16 @@ def _infer_exam_date_from_topic(topic, class_date):
 
     md_dates = re.findall(r"(?<!\d)(\d{1,2})/(\d{1,2})(?!\d)", topic_text)
     if md_dates and base_dt:
-        month, day = md_dates[-1]
-        try:
-            return datetime(base_dt.year, int(month), int(day))
-        except ValueError:
-            pass
+        max_drift = timedelta(days=SYLLABUS_TOPIC_DATE_MAX_DRIFT_DAYS)
+        base_day = datetime(base_dt.year, base_dt.month, base_dt.day)
+        for month, day in reversed(md_dates):
+            for year in (base_dt.year - 1, base_dt.year, base_dt.year + 1):
+                try:
+                    candidate = datetime(year, int(month), int(day))
+                except ValueError:
+                    continue
+                if abs(candidate - base_day) <= max_drift:
+                    return candidate
 
     class_date_matches = re.findall(r"(\d{4})-(\d{1,2})-(\d{1,2})", class_date_text)
     if len(class_date_matches) > 1:
@@ -237,7 +224,7 @@ def _syllabus_exam_events(course_id, course_name, timetable_payload):
             continue
         topic = _clean_event_text(row.get("class_data") or row.get("topic") or "")
         class_date = row.get("class_date") or row.get("date")
-        if not _contains_exam_keyword(topic):
+        if not is_syllabus_exam_topic(topic):
             continue
         due_dt = _normalize_due_dt(_infer_exam_date_from_topic(topic, class_date))
         if not due_dt:

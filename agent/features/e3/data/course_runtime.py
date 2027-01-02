@@ -4,7 +4,8 @@ import html
 import re
 from typing import Any
 
-from ..common import (
+from ..utils.common import (
+    is_syllabus_exam_topic,
     assignment_items,
     course_name_for_display,
     format_due_at_for_display,
@@ -152,7 +153,7 @@ def course_outline_summary(payload: dict[str, Any] | None) -> dict[str, Any]:
         class_date = clean_outline_text(row.get("class_date"))
         if not topic or not class_date:
             continue
-        if not any(keyword in topic.lower() for keyword in ("exam", "midterm", "final", "quiz", "期中", "期末", "考試", "測驗")):
+        if not is_syllabus_exam_topic(topic):
             continue
         short_date = short_exam_date(class_date)
         short_topic = short_exam_topic(topic)

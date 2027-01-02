@@ -50,6 +50,28 @@ def is_reminder_actions(actions: list[dict[str, str]]) -> bool:
     return "e3 remind on" in commands and "e3 remind off" in commands
 
 
+def reminder_state_from_actions(actions: list[dict[str, Any]]) -> dict[str, Any]:
+    """Read reminder settings from structured xe3_meta, if the payload carries it."""
+    for action in actions:
+        meta = action_meta(action)
+        if "reminder_enabled" in meta:
+            return meta
+    return {}
+
+
+def reminder_layout_kwargs(embed: discord.Embed | None, actions: list[dict[str, Any]]) -> dict[str, Any]:
+    state = reminder_state_from_actions(actions)
+    countdown = state.get("reminder_countdown_hours")
+    schedule = state.get("reminder_schedule")
+    notify_types = state.get("reminder_notify_types")
+    return {
+        "enabled": bool(state["reminder_enabled"]) if "reminder_enabled" in state else reminder_enabled_from_embed(embed),
+        "schedule": list(schedule) if isinstance(schedule, list) and schedule else reminder_schedule_from_embed(embed),
+        "countdown_hours": list(countdown) if isinstance(countdown, list) else None,
+        "notify_types": list(notify_types) if isinstance(notify_types, list) else None,
+    }
+
+
 def reminder_enabled_from_embed(embed: discord.Embed | None) -> bool:
     title = getattr(embed, "title", "") or ""
     description = getattr(embed, "description", "") or ""
@@ -249,8 +271,7 @@ async def edit_message_from_payload(
                 embeds[0],
                 callbacks=callbacks,
                 user_id=user_id,
-                enabled=reminder_enabled_from_embed(embeds[0]),
-                schedule=reminder_schedule_from_embed(embeds[0]),
+                **reminder_layout_kwargs(embeds[0], actions),
             )
         else:
             layout = build_embed_layout(embeds[:6], callbacks=callbacks, user_id=user_id, actions=actions)
@@ -295,8 +316,7 @@ async def send_payload(
                 first_embed,
                 callbacks=callbacks,
                 user_id=user_id,
-                enabled=reminder_enabled_from_embed(first_embed),
-                schedule=reminder_schedule_from_embed(first_embed),
+                **reminder_layout_kwargs(first_embed, pending_actions),
             )
             await _send_layout(target, layout)
             sent_any = True

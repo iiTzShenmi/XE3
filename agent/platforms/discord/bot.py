@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from agent.core.config import discord_attachment_max_bytes, discord_bot_token, discord_command_prefix, discord_guild_id, discord_notify_user_id, public_base_url
-from agent.features.e3.service import handle_e3_command, run_discord_login, run_e3_async_command
+from agent.features.e3.handler import handle_e3_command, run_discord_login, run_e3_async_command
 from agent.features.e3.data.db import get_discord_delivery_target, get_user_id, init_db, upsert_discord_delivery_target
 from agent.features.e3.reminder.api import build_test_reminder_payloads, refresh_all_saved_accounts, start_reminder_worker
 from agent.features.e3.services.upload import (
@@ -792,7 +792,7 @@ def _create_bot() -> commands.Bot:
         await _send_text_chunks(interaction, status_text, ephemeral=True)
 
     @e3_group.command(name="remind", description="提醒設定")
-    @app_commands.describe(action="show、on、off 或 test")
+    @app_commands.describe(action="show、on、off、test、before 24h,2h、type grade off")
     async def e3_remind(interaction: discord.Interaction, action: str = "show"):
         await _remember_interaction_target(interaction)
         normalized = (action or "show").strip().lower()
