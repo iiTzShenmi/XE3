@@ -1,296 +1,75 @@
 # XE3
 
-XE3 turns NYCU E3 course pages into structured data for Discord and LINE. It uses Selenium for login, requests for authenticated page fetches, and Beautiful Soup to extract course records from HTML.
+XE3 brings NYCU E3 courses, deadlines, announcements and grades to Discord and LINE. It reads authenticated E3 pages, saves a separate cache for each user and builds a timeline for reminders.
 
-**[How XE3 parses E3 pages](docs/E3_SCRAPING.md)** walks through a sample dashboard and homework page, from HTML to JSON. You can follow it without an E3 account or a running bot.
+**[Follow an assignment from HTML to JSON](docs/E3_SCRAPING.md)** using synthetic examples. Start with [course discovery](agent/features/e3/scraper/get_course/extract_course.py), then read the [assignment parser](agent/features/e3/scraper/fetch_data/__fetch_assignments.py) and the [cache reader](agent/features/e3/services/client.py).
 
-To follow one assignment in the code, start with [course discovery](agent/features/e3/scraper/get_course/extract_course.py), then read the [assignment parser](agent/features/e3/scraper/fetch_data/__fetch_assignments.py) and the [cache reader](agent/features/e3/services/client.py).
+## What changed in Portal login
 
-## Features
+- XE3 checks the E3 dashboard URL and page contents before saving a session. An HTTP 200 sign-in page used to look like a successful sync with zero courses.
+- The [Vault helper](scripts/vault_portal.py) verifies the renewed session and refreshes courses, events and grades. This clears the stale account error that could keep an otherwise healthy account out of the reminder schedule.
+- If a Vault Portal session expires, XE3 asks for manual renewal and skips direct password retries. An empty Portal course list preserves the previous index. Check the semester filter if you genuinely have no courses.
 
-- LINE bot webhook adapter
-- E3 login, relogin, logout, status, course, timeline, file browser
-- Reminder worker for upcoming events
-- Secure Level 1 file proxy for E3 downloads
-- Cloudflare quick tunnel support for temporary public access
+## Choose a sign-in method
 
-## Project Layout
+| Where you run XE3 | How to sign in |
+| --- | --- |
+| Personal desktop, NYCU member | Set `E3_INTERACTIVE_LOGIN=portal` before launching XE3. Complete verification in the [NYCU Portal](https://portal.nycu.edu.tw/#/redirect/newe3p) when Chrome opens. |
+| Headless Vault, already linked Discord owner | Follow the [SSH display check and renewal guide](docs/E3_SCRAPING.md#renew-the-vault-owners-session-from-windows). Only the configured owner's session is renewed. |
+| Account eligible for direct E3 login | The default mode uses the E3 login form. Set `E3_INTERACTIVE_LOGIN=1` on a personal desktop to complete verification manually. |
 
-```text
-app.py             # web entry point
-discord_bot.py     # Discord entry point
-apps/
-  web/
-    main.py
-  discord/
-    main.py
-  line/
-    main.py
-agent/
-  core/
-    config.py
-    system_status.py
-  platforms/
-    discord/
-      ...
-    line/
-      app.py
-      background.py
-      messaging.py
-  features/
-    e3/
-      handler.py
-      data/
-        db.py
-        course_runtime.py
-        file_catalog.py
-        file_proxy.py
-      reminder/
-        api.py
-        payloads.py
-        worker.py
-      services/
-        client.py
-        events.py
-        grade_calculator.py
-        monitoring.py
-        secrets.py
-        upload.py
-        validation.py
-      utils/
-        common.py
-      views/
-        course_cards.py
-        file_views.py
-        timeline_views.py
-        payloads.py
-      scraper/
-        get_course/
-        fetch_data/
-        config.py
-        update_all.py
-    weather/
-      service.py
-      data/
-        city_data.py
-      services/
-        geolocation.py
-        weather_api.py
-scripts/
-  check_e3_sync.py
-  line_rich_menu.py
-  cloudflared_tunnel.py
-  tunnel_watchdog.py
-deploy/
-  systemd/
-docs/
-log/
-tests/
-data/              # runtime data, not tracked
-```
+The browser opens on the machine running XE3. Keep interactive mode off shared bot processes. Valid sessions are reused. A data refresh may use the existing session, so it does not guarantee a new Portal login.
 
-## Canonical Modules
+## Run locally
 
-The structure above is the canonical one. Read and extend these modules directly.
-
-- `agent/core/`
-  - shared runtime config and system status helpers
-- `agent/features/e3/data/`
-  - database, runtime cache, file catalog, file proxy
-- `agent/features/e3/services/`
-  - E3 fetch, event extraction, secret handling
-- `agent/features/e3/reminder/`
-  - reminder scheduler, payload building, worker entrypoints
-- `agent/features/e3/views/`
-  - Flex / payload builders and presentation helpers
-- `agent/features/e3/utils/`
-  - shared E3 formatting and normalization helpers
-- `agent/features/weather/data/` and `agent/features/weather/services/`
-  - city lookup and API access
-
-## Setup
-
-1. Create a virtual environment:
-
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate
-   ```
-
-2. Install dependencies:
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. Create a local `.env` in the repository root:
-
-   ```env
-   PORT=5000
-   AUTO_RELOAD=1
-   LINE_CHANNEL_SECRET=...
-   LINE_CHANNEL_ACCESS_TOKEN=...
-   LINE_NOTIFY_USER_ID=...
-   PUBLIC_BASE_URL=auto
-   FILE_PROXY_SECRET=...
-   DISCORD_NOTIFY_USER_ID=910458731475660860
-   E3_FILE_PROXY_TTL_SECONDS=300
-   E3_FILE_PROXY_MAX_BYTES=26214400
-   ```
-
-4. Run:
-
-   ```bash
-   python3 apps/web/main.py
-   ```
-
-## Common Commands
-
-```text
-天氣
-天氣 台北
-e3 幫助
-e3 login <帳號> <密碼>
-e3 relogin
-e3 logout
-e3 狀態
-e3 課程
-e3 近期
-e3 行事曆
-e3 檔案 <課名>
-e3 remind show
-e3 remind on
-e3 remind off
-```
-
-## LINE Rich Menu
-
-Create and bind the persistent rich menu with:
+From the repository root, use Python 3.11 or 3.12 and install Chrome or Chromium with a compatible driver for browser login.
 
 ```bash
-/home/eason/xe3/venv/bin/python /home/eason/xe3/scripts/line_rich_menu.py
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-## Temporary Public Tunnel
+Create a private `.env` at the repository root. Set only the values needed for your deployment.
 
-This project can run a Cloudflare quick tunnel as a user service for testing.
+| Setting | Purpose |
+| --- | --- |
+| `E3_ENCRYPTION_KEY` | Stable, private secret for stored credentials. Keep the existing key on upgrades. |
+| `DISCORD_BOT_TOKEN` | Discord bot authentication |
+| `DISCORD_NOTIFY_USER_ID` | Discord owner ID for the Vault helper |
+| `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN` | LINE webhook and replies |
+| `FILE_PROXY_SECRET`, `PUBLIC_BASE_URL` | Signed file links and the public HTTPS base URL |
 
-Install and start:
+Start one entry point from the repository root. Skip this step if a service manager already runs that process.
+
+| Process | Command |
+| --- | --- |
+| Discord | `python -m apps.discord.main` |
+| LINE web app | `python -m apps.web.main` |
+
+Keep credentials, verification codes, cookies, HAR captures and the `data/` directory private. Never paste passwords into chat. Only use a bot deployment you trust with your account.
+
+## Discord quick reference
+
+| Slash command | Purpose |
+| --- | --- |
+| `/e3 help` | Show available actions |
+| `/e3 login` | Open the account linking form |
+| `/e3 status` | Check account state, sync results and reminder health |
+| `/e3 relogin` | Refresh the linked account using its available session |
+| `/e3 course`, `/e3 news`, `/e3 grades` | Browse course data |
+| `/e3 today`, `/e3 week`, `/e3 timeline` | View deadlines and events |
+| `/e3 remind` | Review or change reminder settings |
+
+See the [Discord command registrations](agent/platforms/discord/bot.py) for options and the [LINE adapter](agent/platforms/line/app.py) for webhook handling.
+
+## Offline tests
+
+Run in a development checkout with no production credentials or runtime data.
 
 ```bash
-systemctl --user enable --now cloudflared-tunnel.service
-systemctl --user enable --now cloudflared-watchdog.service
+python -m pip install -r requirements-dev.txt
+python -m pytest -q tests
 ```
 
-Useful checks:
-
-```bash
-systemctl --user status cloudflared-tunnel.service
-systemctl --user status cloudflared-watchdog.service
-journalctl --user -u cloudflared-tunnel.service -f
-journalctl --user -u cloudflared-watchdog.service -f
-cat /home/eason/xe3/data/cloudflared/current_url
-```
-
-Important:
-
-- `PUBLIC_BASE_URL=auto` lets the app read the current tunnel URL from `data/cloudflared/current_url`
-- the watchdog sends Discord DM alerts to `DISCORD_NOTIFY_USER_ID` when the tunnel goes down or recovers
-- quick tunnel URLs can change after restart
-
-If you want these user services to stay up even when you are not actively logged in, enable linger once:
-
-```bash
-sudo loginctl enable-linger eason
-```
-
-You can verify it with:
-
-```bash
-loginctl show-user eason | grep Linger
-```
-
-## Notes
-
-- The file proxy only works when users can reach your public URL.
-- For small-scale testing, the Cloudflare quick tunnel is enough.
-- For a stable long-term setup, move to a fixed public domain or named tunnel.
-
-## Discord Bot
-
-Discord support is scaffolded in the repo with a separate entrypoint:
-
-```bash
-/home/eason/xe3/venv/bin/python /home/eason/xe3/apps/discord/main.py
-```
-
-Environment variables:
-
-```env
-DISCORD_BOT_TOKEN=your_bot_token
-DISCORD_COMMAND_PREFIX=!
-# optional, only needed if you later add guild-scoped slash command sync
-DISCORD_GUILD_ID=
-# optional, for !chksys / system report naming
-APP_SERVICE_NAME=discord-bot.service
-
-# E3 background sync tuning
-E3_SYNC_INTERVAL_MINUTES=60
-E3_SYNC_MAX_WORKERS=2
-E3_DYNAMIC_SYNC_INTERVAL_MINUTES=60
-E3_STATIC_SYNC_INTERVAL_MINUTES=1440
-E3_REQUEST_RETRIES=2
-E3_REQUEST_BACKOFF_SECONDS=0.5
-```
-
-Current Discord commands:
-
-```text
-!homevault
-!help
-!weather <city>
-!chksys
-!e3 help
-!e3 login <account> <password>
-!e3 relogin
-!e3 status
-!e3 course
-!e3 timeline
-!e3 grades
-!e3 files <keyword>
-```
-
-The Discord bot currently reuses the existing E3 and weather core logic and sends the text fallback for responses.
-
-`/chksys` only reports machine and operating-system health. Use `/e3 status` for the current account cache, parser validation, endpoint sync metrics, and reminder-worker heartbeat.
-
-To run a silent end-to-end sync check for every saved account without sending user notifications:
-
-```bash
-cd /home/eason/xe3
-./venv/bin/python scripts/check_e3_sync.py
-```
-
-### Discord Service
-
-Systemd template:
-
-```text
-deploy/systemd/discord-bot.service
-```
-
-Install and start:
-
-```bash
-mkdir -p ~/.config/systemd/user
-cp /home/eason/xe3/deploy/systemd/discord-bot.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now discord-bot.service
-```
-
-Useful checks:
-
-```bash
-systemctl --user status discord-bot.service
-journalctl --user -u discord-bot.service -f
-```
+The [login tests](tests/test_e3_login.py) cover dashboard validation and failed sign-in. The [Portal tests](tests/test_vault_portal.py) cover renewal, cache protection and recovery of reminder eligibility.

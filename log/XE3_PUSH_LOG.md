@@ -520,3 +520,14 @@
 
 - Added a README reading path and [HTML-to-JSON guide](../docs/E3_SCRAPING.md) with synthetic course and assignment examples.
 - Documentation only. No runtime or service changes.
+
+## 2027-01-01 — Portal sign-in and reminder recovery
+
+- Reject sign-in pages returned with HTTP 200 and preserve cached course data on failed Portal refreshes.
+- Support manual NYCU Portal verification on desktop and through SSH X11 for a linked Vault owner.
+- Refresh the owner's event and grade records before clearing the account error that blocked periodic reminders.
+- Replace legacy setup and chat instructions with a slash command reference and private configuration guidance.
+
+## 2027-01-02 — Restore missing reminder preferences
+
+Successful login and Portal recovery now create missing reminder settings in the same transaction as the account update. Existing schedules, time zones and disabled settings remain unchanged.

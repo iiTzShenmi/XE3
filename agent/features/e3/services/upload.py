@@ -65,6 +65,8 @@ NOT_SUBMITTED_STATUS_MARKERS = (
     "未繳交",
     "未提交",
     "尚未提交",
+    "\u76ee\u524d\u5c1a\u7121\u4efb\u4f55\u4f5c\u696d\u7e73\u4ea4",
+    "\u9019\u500b\u4f5c\u696d\u9084\u6c92\u4eba\u7e73\u4ea4",
 )
 SUBMISSION_STATUS_LABEL_MARKERS = ("submission status", "提交狀態", "繳交狀態")
 LOGGER = logging.getLogger(__name__)
@@ -148,6 +150,44 @@ class UploadPreflightResult:
     file_size: int | None
     final_submit_hint: bool
     warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AssignmentSubmissionStatus:
+    course_id: str
+    cmid: str
+    status: str
+
+
+def read_assignment_submission_status(line_user_id: str, course: str, assignment_ref: str) -> AssignmentSubmissionStatus:
+    """Read only the live assignment view; never open its submission editor."""
+    target = resolve_assignment_target(line_user_id, course, assignment_ref)
+    session = _authenticated_session(line_user_id)
+    html = _fetch_assignment_view(session, target)
+    soup = BeautifulSoup(html, "html.parser")
+    status = "unknown"
+    status_row = False
+    for row in soup.select("tr"):
+        cells = row.find_all(["th", "td"], recursive=False)
+        if len(cells) < 2:
+            continue
+        label = cells[0].get_text(" ", strip=True).casefold()
+        if not any(marker in label for marker in SUBMISSION_STATUS_LABEL_MARKERS):
+            continue
+        status_row = True
+        value = cells[1].get_text(" ", strip=True).casefold()
+        if "draft" in value or "\u8349\u7a3f" in value:
+            status = "draft"
+        elif any(marker in value for marker in NOT_SUBMITTED_STATUS_MARKERS):
+            status = "unsubmitted"
+        elif any(marker in value for marker in SUBMITTED_STATUS_MARKERS):
+            status = "submitted"
+        break
+    if not status_row and soup.select(".submissionstatussubmitted"):
+        status = "submitted"
+    if status != "submitted" and _submitted_file_count(html):
+        status = "draft"  # File presence alone does not prove final submission.
+    return AssignmentSubmissionStatus(target.course_id, target.cmid, status)
 
 
 def sanitize_upload_filename(filename: str | None) -> str:

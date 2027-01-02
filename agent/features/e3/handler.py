@@ -106,6 +106,12 @@ EVENT_TYPE_ALIASES = {
 def _format_e3_error(exc: Exception) -> str:
     message = str(exc).strip()
     lowered = message.lower()
+    if "portal renewal required" in lowered:
+        return "⚠️ E3 Portal 工作階段已失效。請由 Vault 帳號持有人透過 SSH X11 執行 ~/xe3/scripts/vault-portal。"
+    if "e3 sign-in incomplete" in lowered:
+        return "⚠️ E3 尚未完成登入。請確認登入方式及驗證要求。校內帳號請使用 NYCU 單一入口，請勿在聊天中傳送驗證碼。"
+    if "e3 browser failure" in lowered:
+        return "⚠️ E3 登入瀏覽器發生錯誤，請檢查 Chrome 和 ChromeDriver。"
     if "exceeded 30 redirects" in lowered:
         return (
             "⚠️ E3 登入失敗：登入流程發生過多重新導向。\n"
@@ -3599,7 +3605,7 @@ def _relogin(logger, line_user_id):
     except Exception as exc:
         logger.error("e3_relogin_failed error=%s", exc)
         update_login_state(user_id, "error", str(exc))
-        if "Exceeded 30 redirects" in str(exc):
+        if "Exceeded 30 redirects" in str(exc) or "Portal renewal required" in str(exc):
             return _format_e3_error(exc)
         return f"⚠️ XE3 couldn't refresh your E3 session.\nPlease sign in again with {_discord_command_hint('e3 login <帳號> <密碼>', line_user_id)}." if _is_discord_user_key(line_user_id) else "E3 重新登入失敗，請重新輸入 `e3 login <帳號> <密碼>`。"
 

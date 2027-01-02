@@ -10,3 +10,13 @@ agent/features/e3/*.har
 agent/features/e3/scraper/*.har
 agent/features/e3/scraper/course_timetable/
 agent/features/e3/references/
+
+# Private browser captures, credentials and local scraper state
+*.har
+*.har.gz
+.env.*
+!.env.example
+cookies.json
+.portal-session
+e3_my.html
+agent/features/e3/scraper/test_DB/

@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from ..utils.common import is_syllabus_exam_topic, normalize_title_token
+from ..utils.common import assignment_items, is_assignment_completed, is_syllabus_exam_topic, normalize_title_token
 
 
 DATETIME_PATTERNS = [
@@ -262,57 +262,50 @@ def _make_event_uid(*parts):
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
-def _assignment_is_completed(item):
-    if not isinstance(item, dict):
+def _assignment_due(item):
+    raw = (item.get("due") or item.get("due_time") or item.get("due_date")
+           or item.get("deadline") or item.get("截止"))
+    return _normalize_due_dt(_parse_dt(raw))
+
+
+def assignment_statuses(courses):
+    """Index assignment evidence independently of the calendar display category."""
+    statuses = {}
+    for payload in (courses or {}).values():
+        if not isinstance(payload, dict):
+            continue
+        course = str(payload.get("_course_id") or "").strip()
+        if not course:
+            continue
+        for item in assignment_items(payload):
+            if not isinstance(item, dict):
+                continue
+            title = normalize_title_token(item.get("title") or item.get("name"))
+            if title:
+                key = (course, title, _assignment_due(item))
+                # Conflicting evidence must not hide a still-open assignment.
+                statuses[key] = statuses.get(key, True) and is_assignment_completed(item)
+    return statuses
+
+
+def matches_completed_assignment(statuses, course_id, title, due, event_type):
+    course = str(course_id or "").strip()
+    token = normalize_title_token(title)
+    when = _normalize_due_dt(_parse_dt(due))
+    if not course or not token or not when:
         return False
-    if item.get("is_completed") is True:
-        return True
-    category = str(item.get("category") or "").strip().lower()
-    if category == "submitted":
-        return True
-    submitted_files = item.get("submitted_files") or []
-    return bool(submitted_files)
-
-
-def _build_assignment_completion_map(payload):
-    mapping = {}
-    if not isinstance(payload, dict):
-        return mapping
-
-    assignments = payload.get("assignments") or {}
-    if isinstance(assignments, dict):
-        items = assignments.get("assignments")
-    elif isinstance(assignments, list):
-        items = assignments
-    else:
-        items = None
-
-    if not isinstance(items, list):
-        return mapping
-
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        title = normalize_title_token(item.get("title") or item.get("name"))
-        if not title:
-            continue
-        mapping[title] = _assignment_is_completed(item)
-    return mapping
-
-
-def _title_matches_completed_assignment(title_token, completion_map):
-    if not title_token or not isinstance(completion_map, dict):
+    key = (course, token, when)
+    if key in statuses:
+        return statuses[key]
+    if event_type != "homework":
         return False
-    if completion_map.get(title_token) is True:
-        return True
-    for assignment_title, is_completed in completion_map.items():
-        if not is_completed:
-            continue
-        if min(len(title_token), len(assignment_title)) < 6:
-            continue
-        if title_token in assignment_title or assignment_title in title_token:
-            return True
-    return False
+    # Only use legacy title matching for a unique homework with a compatible date.
+    matches = [
+        completed for (cid, name, deadline), completed in statuses.items()
+        if cid == course and deadline in (None, when)
+        and (name == token or (min(len(name), len(token)) >= 6 and (name in token or token in name)))
+    ]
+    return matches == [True]
 
 
 def extract_events_from_fetch_all(data, calendar_events=None):
@@ -322,13 +315,12 @@ def extract_events_from_fetch_all(data, calendar_events=None):
     events = []
     seen = set()
     homework_event_keys = set()
-    assignment_completion_by_course = {}
+    statuses = assignment_statuses(data)
     for course_name, payload in data.items():
         if not isinstance(payload, dict):
             continue
 
         course_id = payload.get("_course_id")
-        assignment_completion_by_course[str(course_id or "").strip()] = _build_assignment_completion_map(payload)
 
         timetable_payload = payload.get("timetable") or {}
         if isinstance(timetable_payload, dict):
@@ -338,49 +330,34 @@ def extract_events_from_fetch_all(data, calendar_events=None):
                 seen.add(event["event_uid"])
                 events.append(event)
 
-        assignments = payload.get("assignments") or {}
-        if isinstance(assignments, dict):
-            items = assignments.get("assignments")
-        elif isinstance(assignments, list):
-            items = assignments
-        else:
-            items = None
-        if isinstance(items, list):
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                category = str(item.get("category") or "").strip().lower()
-                if category and category not in {"in_progress", "upcoming"}:
-                    continue
-                if _assignment_is_completed(item):
-                    continue
-                title = str(item.get("title") or item.get("name") or "未命名作業").strip()
-                due_raw = (
-                    item.get("due")
-                    or item.get("due_time")
-                    or item.get("due_date")
-                    or item.get("deadline")
-                    or item.get("截止")
-                )
-                due_dt = _normalize_due_dt(_parse_dt(due_raw))
-                if not due_dt:
-                    continue
-                event_uid = _make_event_uid("assignment", course_id, title, due_dt.isoformat())
-                if event_uid in seen:
-                    continue
-                seen.add(event_uid)
-                homework_event_keys.add((str(course_id or "").strip(), normalize_title_token(title), due_dt.isoformat()))
-                events.append(
-                    {
-                        "event_uid": event_uid,
-                        "event_type": _infer_event_type(title, fallback="homework"),
-                        "course_id": course_id,
-                        "course_name": course_name,
-                        "title": title,
-                        "due_at": due_dt.isoformat(),
-                        "payload_json": json.dumps(item, ensure_ascii=False),
-                    }
-                )
+        for item in assignment_items(payload):
+            if not isinstance(item, dict):
+                continue
+            category = str(item.get("category") or "").strip().lower()
+            if category and category not in {"in_progress", "upcoming"}:
+                continue
+            if is_assignment_completed(item):
+                continue
+            title = str(item.get("title") or item.get("name") or "未命名作業").strip()
+            due_dt = _assignment_due(item)
+            if not due_dt:
+                continue
+            event_uid = _make_event_uid("assignment", course_id, title, due_dt.isoformat())
+            if event_uid in seen:
+                continue
+            seen.add(event_uid)
+            homework_event_keys.add((str(course_id or "").strip(), normalize_title_token(title), due_dt.isoformat()))
+            events.append(
+                {
+                    "event_uid": event_uid,
+                    "event_type": "homework",
+                    "course_id": course_id,
+                    "course_name": course_name,
+                    "title": title,
+                    "due_at": due_dt.isoformat(),
+                    "payload_json": json.dumps(item, ensure_ascii=False),
+                }
+            )
 
     if isinstance(calendar_events, list):
         for item in calendar_events:
@@ -396,13 +373,11 @@ def extract_events_from_fetch_all(data, calendar_events=None):
             course_id = str(item.get("course_id") or "").strip() or None
             course_name = str(item.get("course_name") or "").strip()
             event_type = _infer_event_type(title, fallback="calendar")
-            if event_type == "homework":
-                completion_map = assignment_completion_by_course.get(course_id or "", {})
-                if _title_matches_completed_assignment(normalize_title_token(title), completion_map):
-                    continue
-                homework_key = (course_id or "", normalize_title_token(title), due_dt.isoformat())
-                if homework_key in homework_event_keys:
-                    continue
+            key = (course_id or "", normalize_title_token(title), due_dt.isoformat())
+            if key in homework_event_keys:
+                continue
+            if matches_completed_assignment(statuses, course_id, title, due_raw, event_type):
+                continue
             event_uid = _make_event_uid("calendar", item.get("event_id"), course_id, title, due_dt.isoformat())
             if event_uid in seen:
                 continue

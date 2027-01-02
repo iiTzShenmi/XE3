@@ -1,0 +1,11 @@
+[
+  {"name": "chinese_unsubmitted", "html": "<table><tr><th>\u7e73\u4ea4\u72c0\u614b</th><td>\u9019\u500b\u4f5c\u696d\u9084\u6c92\u4eba\u7e73\u4ea4</td></tr></table>", "status": "unsubmitted"},
+  {"name": "english_unsubmitted", "html": "<table><tr><th>Submission status</th><td>No submissions have been made yet</td></tr></table>", "status": "unsubmitted"},
+  {"name": "submitted", "html": "<table><tr><th>Submission status</th><td>Submitted for grading</td></tr></table>", "status": "submitted"},
+  {"name": "draft", "html": "<table><tr><th>Submission status</th><td>Draft</td></tr></table>", "status": "draft"},
+  {"name": "draft_not_submitted", "html": "<table><tr><th>Submission status</th><td>Draft (not submitted)</td></tr></table>", "status": "draft"},
+  {"name": "stale_badge", "html": "<span class=\"submissionstatussubmitted\">Previous attempt</span><table><tr><th>Submission status</th><td>No attempt</td></tr></table>", "status": "unsubmitted"},
+  {"name": "draft_file", "html": "<table><tr><th>Submission status</th><td>No attempt</td></tr></table><div class=\"fileuploadsubmission\"><a href=\"/pluginfile.php/1/assignsubmission_file/submission_files/0/private.pdf\">Private</a></div>", "status": "draft"},
+  {"name": "instructions_are_not_status", "html": "<div id=\"intro\">\u9019\u500b\u4f5c\u696d\u9084\u6c92\u4eba\u7e73\u4ea4</div>", "status": "unknown"},
+  {"name": "unknown", "html": "<table><tr><th>Submission status</th><td>Unexpected value</td></tr></table>", "status": "unknown"}
+]

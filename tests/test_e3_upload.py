@@ -273,6 +273,42 @@ def test_preflight_never_uploads_or_saves(monkeypatch):
     assert result.submitted is False
 
 
+@pytest.mark.parametrize("html,status", [
+    ('<table><tr><td>Submission status</td><td>Submitted for grading</td></tr></table>', "submitted"),
+    ('<table><tr><td>\u7e73\u4ea4\u72c0\u614b</td><td>\u5df2\u63d0\u4ea4</td></tr></table>', "submitted"),
+    ('<span class="submissionstatussubmitted">Submitted</span>', "submitted"),
+    ('<span class="submissionstatussubmitted">Previous attempt</span><table><tr><td>Submission status</td><td>Not submitted</td></tr></table>', "unsubmitted"),
+    ('<table><tr><td>Submission status</td><td>No submissions have been made yet</td></tr></table>', "unsubmitted"),
+    ('<table><tr><td>\u7e73\u4ea4\u72c0\u614b</td><td>\u76ee\u524d\u5c1a\u7121\u4efb\u4f55\u4f5c\u696d\u7e73\u4ea4</td></tr></table>', "unsubmitted"),
+    ('<table><tr><td>Submission status</td><td>Draft (not submitted)</td></tr></table><a href="assignsubmission_file/private.pdf">private</a>', "draft"),
+    ('<table><tr><td>Submission status</td><td>Draft</td></tr></table>', "draft"),
+    ('<p>The instructions say submitted for grading or \u5df2\u63d0\u4ea4.</p>', "unknown"),
+    ('<html><body>Unexpected layout</body></html>', "unknown"),
+])
+def test_submission_refresh_reads_only_live_status_not_edit_or_files(monkeypatch, html, status):
+    from unittest.mock import Mock
+    monkeypatch.setattr(upload, "resolve_assignment_target", lambda *_args, **_kwargs: _target())
+    monkeypatch.setattr(upload, "_authenticated_session", lambda *_args, **_kwargs: object())
+    view = Mock(return_value=html)
+    monkeypatch.setattr(upload, "_fetch_assignment_view", view)
+    monkeypatch.setattr(upload, "_fetch_edit_context", Mock(side_effect=AssertionError("must not open editor")))
+    monkeypatch.setattr(upload, "_upload_to_draft", Mock(side_effect=AssertionError("must not upload")))
+    monkeypatch.setattr(upload, "_save_assignment_submission", Mock(side_effect=AssertionError("must not save")))
+    result = upload.read_assignment_submission_status("discord:1", "27444", "27444:230655")
+    assert result.status == status and result.course_id == "27444" and result.cmid == "230655"
+    assert not hasattr(result, "submitted_files")
+    view.assert_called_once()
+
+
+def test_shared_submission_status_contract(monkeypatch):
+    import json
+    from pathlib import Path
+    cases = json.loads((Path(__file__).parent / "fixtures/submission_status_cases.json").read_text())
+    for case in cases:
+        test_submission_refresh_reads_only_live_status_not_edit_or_files(
+            monkeypatch, case["html"], case["status"])
+
+
 def test_multiple_files_share_one_draft_and_save_once(monkeypatch):
     final_html = """
         <html><body>

@@ -141,6 +141,8 @@ def _patch_worker(monkeypatch, now, row, events, new_homeworks=None):
     announced = []
     monkeypatch.setattr(worker, "taipei_now", lambda: now)
     monkeypatch.setattr(worker, "list_reminder_targets", lambda: [row])
+    # The worker syncs before assignment reminders; keep tests offline.
+    monkeypatch.setattr(worker, "sync_user_snapshot", lambda *a, **kw: ([], True))
     monkeypatch.setattr(worker, "process_periodic_syncs", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(worker, "process_due_upload_queue", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(worker, "notification_succeeded", lambda *_args, **_kwargs: False)

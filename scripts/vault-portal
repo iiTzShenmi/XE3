@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+# Snap Chromium needs an explicit path to the SSH user's X11 authority file.
+if [[ -n "${DISPLAY:-}" && -z "${XAUTHORITY:-}" && -r "$HOME/.Xauthority" ]]; then
+    export XAUTHORITY="$HOME/.Xauthority"
+fi
+python="$HOME/.local/share/uv/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12"
+if [[ -x "$python" && -d venv/lib/python3.12/site-packages ]]; then
+    export PYTHONPATH="$PWD/venv/lib/python3.12/site-packages"
+else
+    python="$PWD/venv/bin/python"
+fi
+exec "$python" -B -m scripts.vault_portal "$@"

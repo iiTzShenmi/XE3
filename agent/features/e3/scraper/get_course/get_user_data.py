@@ -1,11 +1,14 @@
 import os
 import json
+from urllib.parse import urlsplit
+
 import requests
+from bs4 import BeautifulSoup
+from selenium.common.exceptions import NoSuchWindowException, TimeoutException, WebDriverException
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
 from .extract_course import extract_course
 from .. import config
 from ..http import build_session
@@ -14,68 +17,118 @@ from ..utils import save_json
 COOKIE_FILE = config.COOKIE_FILE
 
 
-def _clear_cookie_file():
-    try:
-        if os.path.exists(COOKIE_FILE):
-            os.remove(COOKIE_FILE)
-    except OSError:
-        pass
+class E3LoginError(RuntimeError):
+    """Safe to display without browser logs or account details."""
 
-def login_and_get_cookies(account, password):
+
+def _dashboard_url(url):
+    expected = urlsplit(config.E3_MY_URL)
+    actual = urlsplit(url)
+    return (actual.scheme, actual.netloc) == (expected.scheme, expected.netloc) and (
+        actual.path.rstrip("/") in {expected.path.rstrip("/"), expected.path.rstrip("/") + "/index.php"}
+    )
+
+
+def _is_dashboard(url, html):
+    if not _dashboard_url(url):
+        return False
+    page = BeautifulSoup(html, "html.parser")
+    if page.select_one("body.notloggedin, body.guestuser, input[type=password], "
+                       "input[autocomplete=one-time-code], input[name=otp], form#login"):
+        return False
+    return bool(page.select_one('a[href*="/login/logout.php"], '
+                                '.layer2_right_current_course_stu_link a.course-link'))
+
+
+def _visible_form(driver):
+    for form in driver.find_elements(By.CSS_SELECTOR, "form"):
+        fields = [form.find_elements(By.CSS_SELECTOR, selector)
+                  for selector in ("#username", "#password", "#loginbtn")]
+        if all(group and group[0].is_displayed() and group[0].is_enabled() for group in fields):
+            return [group[0] for group in fields]
+    return False
+
+
+def _browser_ready(driver):
+    if _dashboard_url(driver.current_url):
+        return _is_dashboard(driver.current_url, driver.page_source)
+    return False
+
+
+def _portal_ready(driver):
+    # Portal may open E3 in a separate tab. Leave the verified tab selected.
+    handles = driver.window_handles
+    try:
+        original = driver.current_window_handle
+    except NoSuchWindowException:
+        original = None
+    for handle in handles:
+        try:
+            if handle != original or len(handles) > 1:
+                driver.switch_to.window(handle)
+            if _browser_ready(driver):
+                return True
+        except NoSuchWindowException:
+            continue
+    if original and len(handles) > 1:
+        try:
+            driver.switch_to.window(original)
+        except NoSuchWindowException:
+            pass
+    return False
+
+
+NYCU_PORTAL_URL = "https://portal.nycu.edu.tw/#/redirect/newe3p"
+
+
+def login_and_get_cookies(account, password, *, browser_factory=None):
+    mode = os.getenv("E3_INTERACTIVE_LOGIN", "0").strip().lower()
+    if mode not in {"0", "1", "portal"}:
+        raise E3LoginError("Invalid E3_INTERACTIVE_LOGIN setting.")
+    interactive = mode in {"1", "portal"}
     chrome_options = Options()
     chrome_options.add_argument("--disable-blink-features=AutomationControlled")
     chrome_options.add_argument("--disable-notifications")
     chrome_options.add_argument("--window-size=1440,1024")
-    chrome_options.add_argument("--no-sandbox")
+    if not interactive:
+        chrome_options.add_argument("--no-sandbox")
     chrome_options.add_argument("--disable-dev-shm-usage")
     chrome_options.add_argument("--disable-gpu")
     chrome_options.add_argument("--remote-debugging-port=0")
-    if config.SELENIUM_HEADLESS:
+    if config.SELENIUM_HEADLESS and not interactive:
         chrome_options.add_argument("--headless=new")
     else:
         chrome_options.add_argument("--start-maximized")
-    _clear_cookie_file()
     driver = None
 
     try:
-        driver = webdriver.Chrome(options=chrome_options)
+        driver = (browser_factory or webdriver.Chrome)(options=chrome_options)
         driver.set_page_load_timeout(config.SELENIUM_PAGE_LOAD_TIMEOUT)
         print("[*] Opening E3 login page...")
-        driver.get(config.E3_LOGIN_URL)
+        driver.get(NYCU_PORTAL_URL if mode == "portal" else config.E3_LOGIN_URL)
 
-        WebDriverWait(driver, config.SELENIUM_TIMEOUT).until(
-            EC.presence_of_element_located((By.ID, "username"))
-        )
+        if interactive:
+            print("[*] Complete E3 or NYCU Portal sign-in in Chrome and open the E3 dashboard.")
+        else:
+            username, secret, submit = WebDriverWait(driver, config.SELENIUM_TIMEOUT).until(_visible_form)
+            if urlsplit(driver.current_url).netloc != urlsplit(config.E3_LOGIN_URL).netloc or (
+                urlsplit(driver.current_url).scheme != urlsplit(config.E3_LOGIN_URL).scheme
+            ):
+                raise E3LoginError("Unexpected E3 sign-in origin.")
+            username.send_keys(account)
+            secret.send_keys(password)
+            submit.click()
 
-        driver.find_element(By.ID, "username").send_keys(account)
-        driver.find_element(By.ID, "password").send_keys(password)
-        driver.find_element(By.ID, "loginbtn").click()
-
-        # Wait until redirected to /my/ dashboard
-        WebDriverWait(driver, config.SELENIUM_TIMEOUT).until(
-            EC.url_contains("/my/")
-        )
-
-        print("[+] Login success!")
-
-        cookies = driver.get_cookies()
-        requests_cookies = {c["name"]: c["value"] for c in cookies}
-        os.makedirs(config.BASE_DIR, exist_ok=True)
-        with open(COOKIE_FILE, "w", encoding="utf-8") as f:
-            json.dump(requests_cookies, f, ensure_ascii=False, indent=2)
-
-        print("[+] Cookies saved")
-        return requests_cookies
-
-    except Exception as e:
-        print(f"[!] Login failed: {e}")
-        return {}
+        wait = 180 if interactive or not config.SELENIUM_HEADLESS else config.SELENIUM_TIMEOUT
+        WebDriverWait(driver, wait).until(_portal_ready if mode == "portal" else _browser_ready)
+        return {c["name"]: c["value"] for c in driver.get_cookies()}
+    except TimeoutException:
+        raise E3LoginError("E3 sign-in incomplete. Check the NYCU Portal or verification prompt.") from None
+    except WebDriverException as exc:
+        raise E3LoginError(f"E3 browser failure ({type(exc).__name__}).") from None
     finally:
         if driver is not None:
-            try:
-                driver.quit()
-            except Exception:
-                pass
+            driver.quit()
 
 
 def load_cookies():
@@ -87,76 +140,40 @@ def load_cookies():
             else:
                 print("[!] Invalid cookies.json format, re-login...")
                 return {}
-    except FileNotFoundError:
+    except (FileNotFoundError, json.JSONDecodeError):
         return {}
-
-
-def _save_cookies(cookie_dict):
-    os.makedirs(config.BASE_DIR, exist_ok=True)
-    with open(COOKIE_FILE, "w", encoding="utf-8") as f:
-        json.dump(cookie_dict, f, ensure_ascii=False, indent=2)
-
-
-def _cookie_dict_from_session(session):
-    return requests.utils.dict_from_cookiejar(session.cookies)
 
 
 def build_authenticated_session(cookies=None):
     return build_session(cookies, referer=config.E3_BASE_URL + "/")
 
 
-def _needs_relogin(resp):
-    if not resp:
-        return True
-    text = resp.text or ""
-    url = resp.url or ""
-    return "login" in url or "登入本網站" in text
-
-
 def fetch_e3_my(account, password):
-    """Fetch dashboard HTML and return the HTML text."""
-    url = config.E3_MY_URL
-    cookies = load_cookies()
-    if not cookies:
-        cookies = login_and_get_cookies(account, password)
-
-    session = build_authenticated_session(cookies)
-
-    print("[*] Fetching dashboard page...")
-    try:
-        resp = session.get(url, allow_redirects=True, timeout=15.0)
-    except requests.TooManyRedirects:
-        print("[!] Too many redirects detected, refreshing cookies...")
-        _clear_cookie_file()
-        cookies = login_and_get_cookies(account, password)
-        session = build_authenticated_session(cookies)
-        resp = session.get(url, allow_redirects=True, timeout=15.0)
-
-    # Detect redirect loops / login page
-    if resp.history and len(resp.history) > 5:
-        print("[!] Too many redirects detected, refreshing cookies...")
-        _clear_cookie_file()
-        cookies = login_and_get_cookies(account, password)
-        session = build_authenticated_session(cookies)
-        resp = session.get(url, allow_redirects=True, timeout=15.0)
-
-    if _needs_relogin(resp):
-        print("[!] Cookies invalid, re-login...")
-        _clear_cookie_file()
-        cookies = login_and_get_cookies(account, password)
-        session = build_authenticated_session(cookies)
-        resp = session.get(url, allow_redirects=True, timeout=15.0)
-
-    if resp.ok:
-        print("[+] Success, got dashboard content!")
-        os.makedirs(config.BASE_DIR, exist_ok=True)
-        with open(config.E3_MY_HTML, "w", encoding="utf-8") as f:
-            f.write(resp.text)
-        _save_cookies(_cookie_dict_from_session(session))
-        return resp.text
-    else:
-        print(f"[!] Failed to fetch dashboard: {resp.status_code}")
-        return None
+    """Try cached cookies, then at most one browser login. Validate before writing."""
+    portal = os.path.isfile(os.path.join(config.BASE_DIR, ".portal-session"))
+    cached = load_cookies()
+    for use_cache in ([True, False] if cached else [False]):
+        if not use_cache and portal:
+            raise E3LoginError("Portal renewal required. Run ~/xe3/scripts/vault-portal via SSH X11.")
+        cookies = cached if use_cache else login_and_get_cookies(account, password)
+        if not cookies:
+            raise E3LoginError("E3 sign-in incomplete. No session cookies received.")
+        with build_authenticated_session(cookies) as session:
+            try:
+                resp = session.get(config.E3_MY_URL, allow_redirects=True, timeout=15.0)
+            except requests.TooManyRedirects:
+                if use_cache:
+                    continue
+                raise E3LoginError("E3 sign-in incomplete. Redirect loop.") from None
+            if resp.status_code == 200 and _is_dashboard(resp.url, resp.text):
+                save_json(COOKIE_FILE, requests.utils.dict_from_cookiejar(session.cookies))
+                os.makedirs(config.BASE_DIR, exist_ok=True)
+                with open(config.E3_MY_HTML, "w", encoding="utf-8") as f:
+                    f.write(resp.text)
+                return resp.text
+            if resp.status_code not in (200, 401, 403):
+                raise E3LoginError(f"E3 dashboard unavailable (HTTP {resp.status_code}).")
+    raise E3LoginError("E3 sign-in incomplete. No authenticated dashboard returned.")
 
 
 def ensure_authenticated_session(account, password):
@@ -169,7 +186,7 @@ def ensure_authenticated_session(account, password):
     return session, cookies
 
 
-def get_user_data(account, password, update_data=True, update_links=False, force_full=False):
+def get_user_data(account, password, update_data=True, update_links=False, force_full=False, assignment_courses=()):
     """
     Fetch dashboard page and extract course list.
     Returns: dict {course_id: course_name} or {}
@@ -185,7 +202,9 @@ def get_user_data(account, password, update_data=True, update_links=False, force
         if update_data:
             try:
                 from ..update_all import __update_course_data
-                reports.append(__update_course_data(session=session, cookies=cookies, force=force_full))
+                reports.append(__update_course_data(
+                    session=session, cookies=cookies, force=force_full, assignment_courses=assignment_courses,
+                ))
             except Exception as e:
                 print(f"[!] Warning: Could not update course data: {e}")
                 reports.append({"status": "partial", "endpoints": [{"name": "course_data", "status": "failed", "error": str(e)[:300]}]})
